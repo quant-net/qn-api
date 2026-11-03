@@ -24,6 +24,7 @@ export class ProbeTable {
         this._getTopoNodes = options.getTopoNodes || (() => null);
         this._getTopoEdges = options.getTopoEdges || (() => null);
         this._onLinkUpdated = options.onLinkUpdated || null;
+        this._isAgentUnknown = options.isAgentUnknown || (() => false);
         /** @type {Map<string, Object>} keyed by `${src_cid}|${dst_cid}|${channel_id}` */
         this._links = new Map();
         /** @type {Map<string, Object>} keyed by unique probe event key */
@@ -34,6 +35,19 @@ export class ProbeTable {
         this._maxEvents = 40;
         this._renderPending = false;
         this._pendingHighlightKey = null;
+    }
+
+    /**
+     * Return summary counts of tracked links (`{ up, total }`).
+     * @returns {{ up: number, total: number }}
+     */
+    getLinkSummary() {
+        const entries = Array.from(this._links.values());
+        const total = entries.length;
+        const up = entries.filter(
+            l => l && (l.state === 'QUANTUM_UP' || l.state === 'CONTROL_UP')
+        ).length;
+        return { up, total };
     }
 
     /**
@@ -49,7 +63,15 @@ export class ProbeTable {
         let anyChanged = false;
         let firstLoad = this._links.size === 0;
 
-        linkStates.forEach(ls => {
+        linkStates.forEach(rawLs => {
+            let ls = rawLs;
+            if (
+                ls &&
+                this._isAgentUnknown &&
+                (this._isAgentUnknown(ls.src_cid) || this._isAgentUnknown(ls.dst_cid))
+            ) {
+                ls = { ...ls, state: 'DOWN' };
+            }
             const key = this._makeKey(ls);
             if (!key) return;
             const prev = this._links.get(key);
@@ -87,9 +109,9 @@ export class ProbeTable {
             const newEventsAdded = this._ingestProbeEvents(ls, !firstLoad && isPoll);
             if (changed || newEventsAdded) {
                 anyChanged = true;
-                if (stateChanged && this._onLinkUpdated) {
-                    this._onLinkUpdated(ls);
-                }
+            }
+            if (this._onLinkUpdated) {
+                this._onLinkUpdated(ls);
             }
         });
 
@@ -121,6 +143,35 @@ export class ProbeTable {
         this._links.set(key, merged);
         this._ingestProbeEvents(merged, true);
         this._scheduleRender(key);
+    }
+
+    /**
+     * Mark all links incident to an offline/UNKNOWN agent as DOWN and re-render.
+     * @param {string} agentId
+     */
+    markAgentLinksDown(agentId) {
+        if (!agentId) return;
+        let changed = false;
+        this._links.forEach((entry, key) => {
+            if (
+                (entry.src_cid === agentId || entry.dst_cid === agentId) &&
+                entry.state !== 'DOWN'
+            ) {
+                const updated = {
+                    ...entry,
+                    state: 'DOWN',
+                    _justUpdated: true
+                };
+                this._links.set(key, updated);
+                changed = true;
+                if (this._onLinkUpdated) {
+                    this._onLinkUpdated(updated);
+                }
+            }
+        });
+        if (changed) {
+            this._scheduleRender();
+        }
     }
 
     /**

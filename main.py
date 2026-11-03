@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 import asyncio
+import time
 
 from fastapi import FastAPI, Request, Depends, status, HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -181,7 +182,10 @@ async def _get_topology():
         is_quantum = (
             bool(is_q_val)
             if is_q_val is not None
-            else 'quantum' in (ls.get('channel_id') or '').lower()
+            else (
+                'quantum' in (ls.get('channel_id') or '').lower()
+                or ls.get('state') == 'QUANTUM_UP'
+            )
         )
         key = (src, dst, is_quantum)
         # Prefer QUANTUM_UP or higher state if multiple channels exist
@@ -195,6 +199,38 @@ async def _get_topology():
             existing_fb = link_state_map.get(fallback_key)
             if not existing_fb or state_rank.get(ls.get('state'), 0) >= state_rank.get(existing_fb.get('state'), 0):
                 link_state_map[fallback_key] = ls
+
+    # Include known links from link_state_map that were omitted by get_topo()
+    # (e.g., when QUANTNET_LINK_ADJACENCY=true filters out DOWN/INIT links).
+    node_ids = {n.get('id') for n in g.nodes if n.get('id')}
+    existing_edge_keys = {
+        (e.get('from'), e.get('to'), e.get('channel_type', 'classical'))
+        for e in g.edges
+    }
+    existing_pairs = {(e.get('from'), e.get('to')) for e in g.edges}
+    for key, ls in link_state_map.items():
+        if len(key) != 3:
+            continue
+        src, dst, is_quantum = key
+        if not src or not dst or src not in node_ids or dst not in node_ids:
+            continue
+        edge_type = 'quantum' if is_quantum else 'classical'
+        if (src, dst, edge_type) in existing_edge_keys:
+            continue
+        if ls.get('is_quantum') is None and (src, dst) in existing_pairs:
+            continue
+        style = edge_style_map[edge_type]
+        new_edge = {
+            'from': src,
+            'to': dst,
+            'arrows': 'to',
+            'channel_type': edge_type,
+            'base_color': style['color'],
+            **style,
+        }
+        g.edges.append(new_edge)
+        existing_edge_keys.add((src, dst, edge_type))
+        existing_pairs.add((src, dst))
 
     # Apply link state styling to edges
     for edge in g.edges:
@@ -263,8 +299,35 @@ async def _dashboard(request: Request, user: dict):
         )
         state_color_map = {
             "IN_SPEC": "#32CD32",
-            "OUT_OF_SPEC": "#FF0000",
+            "OUT_OF_SPEC": "orange",
+            "PARTIAL_OUT_OF_SPEC": "orange",
+            "UNKNOWN": "grey",
         }
+        now_ts = time.time()
+        unknown_nodes = set()
+        for n in nodes:
+            if not isinstance(n, dict):
+                continue
+            nid = n.get("systemSettings", {}).get("ID")
+            raw_state = (n.get("state") or {}).get("value") if isinstance(n.get("state"), dict) else None
+            if "last_seen" in n:
+                try:
+                    ls_val = float(n.get("last_seen") or 0)
+                except (TypeError, ValueError):
+                    ls_val = 0.0
+                if ls_val <= 0 or (now_ts - ls_val) > 20.0:
+                    raw_state = "UNKNOWN"
+            norm_state = (
+                raw_state
+                if raw_state in ("IN_SPEC", "OUT_OF_SPEC", "PARTIAL_OUT_OF_SPEC")
+                else "UNKNOWN"
+            )
+            state_obj = dict(n.get("state")) if isinstance(n.get("state"), dict) else {}
+            state_obj["value"] = norm_state
+            n["state"] = state_obj
+            if nid and norm_state == "UNKNOWN":
+                unknown_nodes.add(nid)
+
         node_state_colors = {
             n.get("systemSettings", {}).get("ID"): state_color_map.get(
                 n.get("state", {}).get("value"), "grey"
@@ -276,6 +339,18 @@ async def _dashboard(request: Request, user: dict):
             nid = topo_node.get("id")
             if nid in node_state_colors:
                 topo_node["color"] = node_state_colors[nid]
+
+        if unknown_nodes:
+            for ls in link_states:
+                if isinstance(ls, dict) and (
+                    ls.get("src_cid") in unknown_nodes or ls.get("dst_cid") in unknown_nodes
+                ):
+                    ls["state"] = "DOWN"
+            for edge in topo.get("edges", []):
+                if edge.get("from") in unknown_nodes or edge.get("to") in unknown_nodes:
+                    _apply_link_state_styling(edge, "DOWN")
+                    edge_type = edge.get("channel_type", "classical")
+                    edge["title"] = f"{edge_type} (DOWN)"
         result = await get_experiments(request=True)
         experiments = (
             result if not isinstance(result, JSONResponse)
@@ -416,6 +491,13 @@ async def login(data: OAuth2PasswordRequestForm = Depends()):
 @app.get("/dashboard")
 async def dashboard(request: Request, user=Depends(manager)):
     return await _dashboard(request, user)
+
+
+@app.get("/dashboard/{page}")
+async def dashboard_subpage(page: str, user=Depends(manager)):
+    allowed = {"topology", "links", "experiments", "debug"}
+    target = page.lower() if page.lower() in allowed else "topology"
+    return RedirectResponse(url=f"/dashboard#{target}")
 
 
 @app.get("/admin/users")

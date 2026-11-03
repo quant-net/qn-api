@@ -7,201 +7,112 @@
 
 
 {% block content %}
-<div class="container mt-4">
+<div class="container-fluid px-4 mt-3">
+    <div class="row g-4">
 
-    <!-- Two Panels in the Middle -->
-    <div class="row g-4 mt-3">
-        <div class="col-md-8">
-            <div class="card shadow-sm d-flex flex-column" id="exp-card" style="height: 350px;">
-                <div class="card-header text-start">Experiments</div>
-                <div class="card-body p-0">
-                    <div class="table-responsive" style="height: 300px; overflow-y: auto;">
-                        <table class="table table-striped table-hover">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>ID</th>
-                                    <th>Type</th>
-                                    <th id="exp-time-header" style="cursor:pointer;">Created Time ▼</th>
-                                    <th>Resources</th>
-                                    <th>State</th>
-                                    <th class="text-center">Details</th>
-                                </tr>
-                            </thead>
-                            <tbody id="exp-table-body">
-                                <!-- Data will be inserted here dynamically -->
-                            </tbody>
-                        </table>
-                    </div>
+        <!-- ================================================================== -->
+        <!-- LEFT SIDEBAR NAVIGATION PANEL                                      -->
+        <!-- ================================================================== -->
+        <div class="col-md-3 col-xl-2">
+            <div class="card shadow-sm sticky-top" id="dashboard-sidebar" style="top: 1rem; z-index: 100;">
+                <div class="card-header text-start fw-semibold small text-uppercase text-muted">
+                    Navigation
+                </div>
+                <div class="card-body p-2" id="dashboard-page-tabs">
+                    <ul class="nav nav-pills flex-column gap-1" role="tablist">
+                        <li class="nav-item" role="presentation">
+                            <button type="button" class="nav-link active w-100 d-flex justify-content-between align-items-center text-start" id="page-tab-topology" data-page-target="topology" data-page-nav="topology" aria-current="page">
+                                <span><i class="fa-solid fa-diagram-project me-2"></i>Topology &amp; Agents</span>
+                                <span id="nav-badge-agents" class="badge rounded-pill bg-light text-dark">0/0</span>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button type="button" class="nav-link w-100 d-flex justify-content-between align-items-center text-start" id="page-tab-links" data-page-target="links" data-page-nav="links">
+                                <span><i class="fa-solid fa-wave-square me-2"></i>Links &amp; Probes</span>
+                                <span id="nav-badge-links" class="badge rounded-pill bg-light text-dark">0/0</span>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button type="button" class="nav-link w-100 d-flex justify-content-between align-items-center text-start" id="page-tab-experiments" data-page-target="experiments" data-page-nav="experiments">
+                                <span><i class="fa-solid fa-flask me-2"></i>Experiments</span>
+                                <span id="nav-badge-experiments" class="badge rounded-pill bg-light text-dark">0</span>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button type="button" class="nav-link w-100 d-flex justify-content-between align-items-center text-start" id="page-tab-debug" data-page-target="debug" data-page-nav="debug">
+                                <span><i class="fa-solid fa-terminal me-2"></i>MQ Debug</span>
+                                <span id="nav-badge-debug" class="badge rounded-pill bg-light text-dark">0</span>
+                            </button>
+                        </li>
+                    </ul>
                 </div>
             </div>
         </div>
-        <div class="col-md-4">
-            <div class="card shadow-sm d-flex flex-column" style="height: 350px;">
-                <div class="card-header text-start">Agent Status</div>
-                <div class="card-body p-0">
-                    <div class="table-responsive" style="height: 300px; overflow-y: auto;">
-                        <table class="table table-striped table-hover">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>System ID</th>
-                                    <th>Last Seen</th>
-                                    <th>State</th>
-                                    <th class="text-center">Info</th>
-                                </tr>
-                            </thead>
-                            <tbody id="agent-table-body">
-                                <!-- Data will be inserted here dynamically -->
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
 
-    {% if role == "admin" %}
-    <!-- Calibrations Panel -->
-    <div class="row g-4 mt-3">
-        <div class="col-12">
-            <div class="card shadow-sm" id="cal-card" style="height: 300px;">
-                <div class="card-header text-start">Link Calibrations</div>
-                <div class="card-body p-0">
-                    <div class="table-responsive" style="height: 250px; overflow-y: auto;">
-                        <table class="table table-striped table-bordered mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>ID</th>
-                                    <th>Type</th>
-                                    <th id="cal-time-header" style="cursor:pointer;">Created Time ▼</th>
-                                    <th>Source</th>
-                                    <th>Destination</th>
-                                    <th>Parameters</th>
-                                    <th>Status</th>
-                                    <th>Chart</th>
-                                    <th class="text-center">Details</th>
-                                </tr>
-                            </thead>
-                            <tbody id="calibration-table-body">
-                                <!-- Dynamic Table Rows Will Be Populated Here -->
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-    {% endif %}
+        <!-- ================================================================== -->
+        <!-- MAIN PAGE CONTENT AREA                                             -->
+        <!-- ================================================================== -->
+        <div class="col-md-9 col-xl-10">
 
-    <div class="row g-4 mt-3">
-        <div class="col-12">
-            <div class="card shadow-sm">
-                <div class="card-header text-start">Topology</div>
-                <div class="card-body p-0">
-                    <div id="topology-container"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <div class="row g-4 mt-2">
-        <div class="col-12">
-            <div class="px-3 py-2 text-muted small d-flex flex-wrap align-items-center gap-4">
-                <span class="d-inline-flex align-items-center flex-wrap gap-2">
-                    <strong>Channel Types:</strong>
-                    <span class="d-inline-flex align-items-center gap-1"><span style="display:inline-block;width:24px;height:0;border-top:3px solid blue;"></span> Quantum</span>
-                    <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="display:inline-block;width:24px;height:0;border-top:2px solid purple;"></span> Classical</span>
-                </span>
-                <span class="d-inline-flex align-items-center flex-wrap gap-2">
-                    <strong>Link States:</strong>
-                    <span class="d-inline-flex align-items-center gap-1"><span style="display:inline-block;width:24px;height:0;border-top:3px solid blue;"></span> QUANTUM_UP</span>
-                    <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="display:inline-block;width:24px;height:0;border-top:2px solid purple;"></span> CONTROL_UP</span>
-                    <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="display:inline-block;width:24px;height:0;border-top:1px dashed #666;"></span> INIT</span>
-                    <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="display:inline-block;width:24px;height:0;border-top:1px dotted #aaa;"></span> DOWN</span>
-                </span>
-                <span class="d-inline-flex align-items-center flex-wrap gap-2">
-                    <strong>Agent States:</strong>
-                    <span class="d-inline-flex align-items-center gap-1"><span style="color: #32CD32;">●</span> IN_SPEC</span>
-                    <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="color: #FF0000;">●</span> OUT_OF_SPEC</span>
-                    <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="color: grey;">●</span> UNKNOWN</span>
-                </span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Real-Time Link & Quantum Probe Status Panel -->
-    <div class="row g-4 mt-3">
-        <div class="col-12">
-            <div class="card shadow-sm" id="probe-card">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <span>Link &amp; Quantum Probe Status (Real-Time)</span>
-                    <div id="probe-summary-badges" class="d-flex gap-2 small">
-                        <span class="badge bg-secondary">Loading...</span>
-                    </div>
-                </div>
-                <div class="card-body p-0">
-                    <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
-                        <table class="table table-striped table-hover align-middle mb-0">
-                            <thead class="table-light sticky-top">
-                                <tr>
-                                    <th>Link (Src &rarr; Dst)</th>
-                                    <th>Channel</th>
-                                    <th>Link State</th>
-                                    <th>Probe Status</th>
-                                    <th>TX / RX</th>
-                                    <th>OK / Fail</th>
-                                    <th>Latency</th>
-                                    <th>VLink / Target</th>
-                                    <th>Last Probe</th>
-                                </tr>
-                            </thead>
-                            <tbody id="probe-table-body">
-                                <!-- Dynamic Probe Status Rows -->
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="border-top px-3 py-2 bg-light d-flex justify-content-between align-items-center">
-                        <span class="fw-semibold small text-secondary">Recent Periodic Probes (Live Stream &mdash; every 10s)</span>
-                        <span id="probe-stream-counter" class="badge bg-outline-secondary text-muted small">0 events</span>
-                    </div>
-                    <div class="table-responsive" style="max-height: 240px; overflow-y: auto;">
-                        <table class="table table-sm table-hover align-middle mb-0">
-                            <thead class="table-light sticky-top small">
-                                <tr>
-                                    <th>Time (UTC)</th>
-                                    <th>Seq #</th>
-                                    <th>Probe ID</th>
-                                    <th>Link</th>
-                                    <th>VLink / UDP Target</th>
-                                    <th>Optical</th>
-                                    <th>Latency (Photons)</th>
-                                    <th>Status</th>
-                                </tr>
-                            </thead>
-                            <tbody id="probe-history-table-body" class="small">
-                                <!-- Dynamic Periodic Probe Event Stream -->
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <div class="row g-4 mt-3">
-        <div class="col-12">
-            <!-- Bootstrap Accordion (Ribbon Panel) -->
-            <div class="accordion" id="panelAccordion">
-                <div class="accordion-item">
-                    <!-- Accordion Header (Clickable Ribbon) -->
-                    <h2 class="accordion-header" id="panel1Heading">
-                        <button class="accordion-button d-flex align-items-left" type="button" data-bs-toggle="collapse" data-bs-target="#panel1Body" aria-expanded="true" aria-controls="panel1Body">
-                        MQ Debug
+    <!-- ================================================================== -->
+    <!-- PAGE 1: Topology & Agents (Overview)                               -->
+    <!-- ================================================================== -->
+    <div id="page-topology" class="dashboard-page active" data-page="topology" aria-hidden="false">
+        <div class="row g-4">
+            <div class="col-lg-8">
+                <div class="card shadow-sm h-100 d-flex flex-column" id="topology-card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span class="fw-semibold">Topology</span>
+                        <button type="button" class="btn btn-outline-secondary btn-sm py-0" onclick="app.topology.refreshView()">
+                            <i class="fa-solid fa-expand me-1"></i>Fit View
                         </button>
-                    </h2>
-                    <!-- Collapsible Panel Body -->
-                    <div id="panel1Body" class="accordion-collapse collapse show" aria-labelledby="panel1Heading" data-bs-parent="#panelAccordion">
-                        <div class="accordion-body" style="max-height: 600px; overflow-y: auto;">
-                            <textarea id="debug-panel" class="form-control" rows="20" readonly style="white-space: pre-wrap; overflow-y: auto;"></textarea>
+                    </div>
+                    <div class="card-body p-0 flex-grow-1">
+                        <div id="topology-container" style="height: 500px;"></div>
+                    </div>
+                    <div class="card-footer bg-light px-3 py-2 text-muted small d-flex flex-wrap align-items-center gap-4">
+                        <span class="d-inline-flex align-items-center flex-wrap gap-2">
+                            <strong>Channel Types:</strong>
+                            <span class="d-inline-flex align-items-center gap-1"><span style="display:inline-block;width:24px;height:0;border-top:3px solid blue;"></span> Quantum</span>
+                            <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="display:inline-block;width:24px;height:0;border-top:2px solid purple;"></span> Classical</span>
+                        </span>
+                        <span class="d-inline-flex align-items-center flex-wrap gap-2">
+                            <strong>Link States:</strong>
+                            <span class="d-inline-flex align-items-center gap-1"><span style="display:inline-block;width:24px;height:0;border-top:3px solid blue;"></span> QUANTUM_UP</span>
+                            <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="display:inline-block;width:24px;height:0;border-top:2px solid purple;"></span> CONTROL_UP</span>
+                            <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="display:inline-block;width:24px;height:0;border-top:1px dashed #666;"></span> INIT</span>
+                            <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="display:inline-block;width:24px;height:0;border-top:1px dotted #aaa;"></span> DOWN</span>
+                        </span>
+                        <span class="d-inline-flex align-items-center flex-wrap gap-2">
+                            <strong>Agent States:</strong>
+                            <span class="d-inline-flex align-items-center gap-1"><span style="color: #32CD32;">●</span> IN_SPEC</span>
+                            <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="color: orange;">●</span> OUT_OF_SPEC</span>
+                            <span class="d-inline-flex align-items-center gap-1 ms-2"><span style="color: grey;">●</span> UNKNOWN</span>
+                        </span>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-4">
+                <div class="card shadow-sm h-100 d-flex flex-column" id="agent-card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span class="fw-semibold">Agent Status</span>
+                        <span class="text-muted small">Hover row to highlight node</span>
+                    </div>
+                    <div class="card-body p-0 flex-grow-1">
+                        <div class="table-responsive" style="max-height: 540px; overflow-y: auto;">
+                            <table class="table table-striped table-hover align-middle mb-0">
+                                <thead class="table-light sticky-top" style="z-index: 1;">
+                                    <tr>
+                                        <th>System ID</th>
+                                        <th>Last Seen</th>
+                                        <th>State</th>
+                                        <th class="text-center">Info</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="agent-table-body">
+                                    <!-- Data will be inserted here dynamically -->
+                                </tbody>
+                            </table>
                         </div>
                     </div>
                 </div>
@@ -209,6 +120,194 @@
         </div>
     </div>
 
+    <!-- ================================================================== -->
+    <!-- PAGE 2: Links & Probes                                             -->
+    <!-- ================================================================== -->
+    <div id="page-links" class="dashboard-page d-none" data-page="links" aria-hidden="true">
+        <div class="row g-4">
+            <div class="col-12">
+                <div class="card shadow-sm" id="probe-card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span class="fw-semibold">Link &amp; Quantum Probe Status (Real-Time)</span>
+                        <div id="probe-summary-badges" class="d-flex gap-2 small">
+                            <span class="badge bg-secondary">Loading...</span>
+                        </div>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                            <table class="table table-striped table-hover align-middle mb-0">
+                                <thead class="table-light sticky-top" style="z-index: 1;">
+                                    <tr>
+                                        <th>Link (Src &rarr; Dst)</th>
+                                        <th>Channel</th>
+                                        <th>Link State</th>
+                                        <th>Probe Status</th>
+                                        <th>TX / RX</th>
+                                        <th>OK / Fail</th>
+                                        <th>Latency</th>
+                                        <th>VLink / Target</th>
+                                        <th>Last Probe</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="probe-table-body">
+                                    <!-- Dynamic Probe Status Rows -->
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="border-top px-3 py-2 bg-light d-flex justify-content-between align-items-center">
+                            <span class="fw-semibold small text-secondary">Recent Periodic Probes (Live Stream &mdash; every 10s)</span>
+                            <span id="probe-stream-counter" class="badge bg-outline-secondary text-muted small">0 events</span>
+                        </div>
+                        <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+                            <table class="table table-sm table-hover align-middle mb-0">
+                                <thead class="table-light sticky-top small" style="z-index: 1;">
+                                    <tr>
+                                        <th>Time (UTC)</th>
+                                        <th>Seq #</th>
+                                        <th>Probe ID</th>
+                                        <th>Link</th>
+                                        <th>VLink / UDP Target</th>
+                                        <th>Optical</th>
+                                        <th>Latency (Photons)</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="probe-history-table-body" class="small">
+                                    <!-- Dynamic Periodic Probe Event Stream -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================== -->
+    <!-- PAGE 3: Experiments & Calibrations                                 -->
+    <!-- ================================================================== -->
+    <div id="page-experiments" class="dashboard-page d-none" data-page="experiments" aria-hidden="true">
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+            <h5 class="mb-0">Experiments &amp; Calibrations</h5>
+            <div class="dropdown" id="experiments-operations-dropdown">
+                <button class="btn btn-primary btn-sm dropdown-toggle" type="button" id="experimentsActionsDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                    <i class="fa-solid fa-flask me-1"></i>Operations
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="experimentsActionsDropdown" style="z-index: 1030;">
+                    <li>
+                        <a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#AgentPingModal">
+                            <i class="fa-solid fa-satellite-dish me-2"></i>Agent Ping
+                        </a>
+                    </li>
+                    <li>
+                        <a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#EGPModal">
+                            <i class="fa-solid fa-atom me-2"></i>New EGP (Entanglement Generation)
+                        </a>
+                    </li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <a class="dropdown-item" href="#" onclick="app.spgModal.open('spg')">
+                            Single Photon Generation
+                        </a>
+                    </li>
+                    <li>
+                        <a class="dropdown-item" href="#" onclick="app.spgModal.open('bsm')">
+                            BSM Experiment
+                        </a>
+                    </li>
+                    {% if role == "admin" %}
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#CalibrationModal">
+                            Calibration Request
+                        </a>
+                    </li>
+                    {% endif %}
+                </ul>
+            </div>
+        </div>
+
+        <div class="row g-4">
+            <div class="col-12">
+                <div class="card shadow-sm d-flex flex-column" id="exp-card">
+                    <div class="card-header text-start fw-semibold">Experiments</div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                            <table class="table table-striped table-hover align-middle mb-0">
+                                <thead class="table-light sticky-top" style="z-index: 1;">
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Type</th>
+                                        <th id="exp-time-header" style="cursor:pointer;">Created Time ▼</th>
+                                        <th>Resources</th>
+                                        <th>State</th>
+                                        <th class="text-center">Details</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="exp-table-body">
+                                    <!-- Data will be inserted here dynamically -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {% if role == "admin" %}
+            <div class="col-12">
+                <div class="card shadow-sm" id="cal-card">
+                    <div class="card-header text-start fw-semibold">Link Calibrations</div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive" style="max-height: 340px; overflow-y: auto;">
+                            <table class="table table-striped table-bordered align-middle mb-0">
+                                <thead class="table-light sticky-top" style="z-index: 1;">
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Type</th>
+                                        <th id="cal-time-header" style="cursor:pointer;">Created Time ▼</th>
+                                        <th>Source</th>
+                                        <th>Destination</th>
+                                        <th>Parameters</th>
+                                        <th>Status</th>
+                                        <th>Chart</th>
+                                        <th class="text-center">Details</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="calibration-table-body">
+                                    <!-- Dynamic Table Rows Will Be Populated Here -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- ================================================================== -->
+    <!-- PAGE 4: MQ Debug                                                   -->
+    <!-- ================================================================== -->
+    <div id="page-debug" class="dashboard-page d-none" data-page="debug" aria-hidden="true">
+        <div class="row g-4">
+            <div class="col-12">
+                <div class="card shadow-sm" id="debug-card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span class="fw-semibold">MQ Debug Stream</span>
+                        <button type="button" class="btn btn-outline-danger btn-sm py-0" id="clear-debug-btn">
+                            <i class="fa-solid fa-trash-can me-1"></i>Clear
+                        </button>
+                    </div>
+                    <div class="card-body">
+                        <textarea id="debug-panel" class="form-control font-monospace" rows="22" readonly style="white-space: pre-wrap; overflow-y: auto;"></textarea>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+        </div>
+    </div>
 </div>
 
 <!-- Toast container for API error notifications -->
@@ -233,7 +332,9 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
-                <canvas id="pol-chart"></canvas>
+                <div style="height: 400px;">
+                    <canvas id="pol-chart" style="width: 100%; height: 400px;"></canvas>
+                </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>

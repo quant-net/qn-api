@@ -115,6 +115,19 @@ export class TopologyGraph {
     }
 
     /**
+     * Redraw and fit the topology canvas (e.g., when switching back to the Topology page).
+     */
+    refreshView() {
+        if (!this._network) return;
+        if (typeof this._network.redraw === 'function') {
+            this._network.redraw();
+        }
+        if (typeof this._network.fit === 'function') {
+            this._network.fit();
+        }
+    }
+
+    /**
      * Update edge styling based on link state.
      * Finds matching edges between src_cid and dst_cid and applies width/opacity/dashes/color.
      * @param {string} src_cid - Source node ID
@@ -123,7 +136,7 @@ export class TopologyGraph {
      * @param {Object} [info] - Additional linkStateUpdate payload fields
      */
     updateLinkState(src_cid, dst_cid, state, info = {}) {
-        if (!this._edges) return;
+        if (!this._edges || !src_cid || !dst_cid) return;
 
         const styleMap = {
             'QUANTUM_UP': { width: 3, opacity: 1.0, dashes: false, color: null },
@@ -141,17 +154,32 @@ export class TopologyGraph {
             ? Boolean(info.is_quantum)
             : (((info && info.channel_id) || '').toLowerCase().includes('quantum') || state === 'QUANTUM_UP');
 
+        const buildTitle = (edgeIsQuantum) => {
+            const channelType = edgeIsQuantum ? 'quantum' : 'classical';
+            if (edgeIsQuantum && info) {
+                const probeInfo = info.last_probe_info || {};
+                const tx = info.probe_tx_count || info.probe_rx_count || 0;
+                let tip = `quantum (${state})`;
+                if (tx) tip += ` | Probes: ${tx}`;
+                if (probeInfo.tof !== undefined && probeInfo.tof !== null) tip += ` | ToF: ${(Number(probeInfo.tof) * 1000).toFixed(2)}ms`;
+                if (probeInfo.vlink) tip += ` | ${probeInfo.vlink}`;
+                return tip;
+            }
+            return `${channelType} (${state})`;
+        };
+
         // Find edges matching (from, to) and channel type
         const updates = [];
+        let matched = false;
         this._edges.forEach(edge => {
             if (edge.from === src_cid && edge.to === dst_cid) {
                 const edgeIsQuantum = edge.channel_type === 'quantum';
-                const channelType = edgeIsQuantum ? 'quantum' : 'classical';
 
                 // Only update quantum edges on quantum channel events, or classical edges on classical events
                 if (hasChannelFilter && edgeIsQuantum !== isQuantumEvent) {
                     return;
                 }
+                matched = true;
 
                 const style = styleMap[state] || styleMap['DOWN'];
                 const baseColor = edge.base_color || (edgeIsQuantum ? 'blue' : 'purple');
@@ -161,18 +189,7 @@ export class TopologyGraph {
                 update.opacity = style.opacity;
                 update.dashes = style.dashes;
                 update.color = style.color || baseColor;
-
-                if (edgeIsQuantum && info) {
-                    const probeInfo = info.last_probe_info || {};
-                    const tx = info.probe_tx_count || info.probe_rx_count || 0;
-                    let tip = `quantum (${state})`;
-                    if (tx) tip += ` | Probes: ${tx}`;
-                    if (probeInfo.tof !== undefined && probeInfo.tof !== null) tip += ` | ToF: ${(Number(probeInfo.tof) * 1000).toFixed(2)}ms`;
-                    if (probeInfo.vlink) tip += ` | ${probeInfo.vlink}`;
-                    update.title = tip;
-                } else {
-                    update.title = `${channelType} (${state})`;
-                }
+                update.title = buildTitle(edgeIsQuantum);
 
                 const dashesEqual = JSON.stringify(edge.dashes ?? false) === JSON.stringify(update.dashes ?? false);
                 const styleChanged = (
@@ -195,6 +212,60 @@ export class TopologyGraph {
             }
         });
 
+        if (!matched) {
+            if (this._nodes) {
+                [src_cid, dst_cid].forEach(nid => {
+                    if (!this._nodes.get(nid)) {
+                        const newNode = {
+                            id: nid,
+                            label: nid,
+                            title: nid,
+                            shape: 'circle',
+                            size: 20,
+                            physics: true,
+                            color: {
+                                background: 'grey',
+                                border: '#666666',
+                                highlight: { background: 'grey', border: '#666666' },
+                                hover: { background: 'grey', border: '#666666' }
+                            }
+                        };
+                        if (typeof this._nodes.add === 'function') {
+                            this._nodes.add(newNode);
+                        } else {
+                            this._nodes.update(newNode);
+                        }
+                    }
+                });
+            }
+
+            const channelType = isQuantumEvent ? 'quantum' : 'classical';
+            const style = styleMap[state] || styleMap['DOWN'];
+            const baseColor = isQuantumEvent ? 'blue' : 'purple';
+            const newEdge = {
+                id: `${src_cid}->${dst_cid}:${channelType}`,
+                from: src_cid,
+                to: dst_cid,
+                arrows: 'to',
+                channel_type: channelType,
+                base_color: baseColor,
+                width: style.width,
+                opacity: style.opacity,
+                dashes: style.dashes,
+                color: style.color || baseColor,
+                title: buildTitle(isQuantumEvent)
+            };
+            if (typeof this._edges.add === 'function') {
+                this._edges.add(newEdge);
+            } else {
+                this._edges.update(newEdge);
+            }
+            if (typeof this._network?.redraw === 'function') {
+                this._network.redraw();
+            }
+            return;
+        }
+
         if (updates.length > 0) {
             this._edges.update(updates);
         }
@@ -204,7 +275,7 @@ export class TopologyGraph {
      * Update node fill color based on agent state or status icon color.
      * Matches AgentTable's status icon colors 1-to-1.
      * @param {string} nodeId - Node ID (agent ID)
-     * @param {string} state - Agent state (IN_SPEC, OUT_OF_SPEC, dead, never) or CSS color string
+     * @param {string} state - Agent state (IN_SPEC, OUT_OF_SPEC, UNKNOWN) or CSS color string
      */
     updateNodeState(nodeId, state) {
         if (!this._nodes) return;
@@ -216,13 +287,16 @@ export class TopologyGraph {
             fillColor = '#32CD32';  // green
         } else if (
             state === 'OUT_OF_SPEC' ||
-            state === 'dead' ||
-            state === '#FF0000' ||
-            state === 'red'
+            state === 'PARTIAL_OUT_OF_SPEC' ||
+            state === 'orange'
         ) {
-            fillColor = '#FF0000';  // red
-        } else if (state === 'never' || state === 'orange') {
             fillColor = 'orange';
+        } else {
+            fillColor = 'grey';
+        }
+
+        if (fillColor === 'grey') {
+            this.markNodeLinksDown(nodeId);
         }
 
         // Preserve active hover border if the node is currently highlighted
@@ -261,5 +335,49 @@ export class TopologyGraph {
                 }
             }
         });
+    }
+
+    /**
+     * Transition all edges incident to an offline/UNKNOWN node to DOWN.
+     * @param {string} nodeId - Node ID (agent ID)
+     */
+    markNodeLinksDown(nodeId) {
+        if (!this._edges || !nodeId) return;
+        const updates = [];
+        this._edges.forEach(edge => {
+            if (edge.from === nodeId || edge.to === nodeId) {
+                const channelType = edge.channel_type || 'classical';
+                const update = {
+                    id: edge.id,
+                    width: 1,
+                    opacity: 0.3,
+                    dashes: [2, 4],
+                    color: '#cccccc',
+                    title: `${channelType} (DOWN)`
+                };
+                const dashesEqual = Array.isArray(edge.dashes) &&
+                    edge.dashes.length === 2 &&
+                    edge.dashes[0] === 2 &&
+                    edge.dashes[1] === 4;
+                const styleChanged = (
+                    edge.width !== update.width ||
+                    edge.opacity !== update.opacity ||
+                    edge.color !== update.color ||
+                    !dashesEqual
+                );
+                if (styleChanged) {
+                    updates.push(update);
+                } else if (edge.title !== update.title) {
+                    edge.title = update.title;
+                    const netEdge = this._network?.body?.edges?.[edge.id];
+                    if (netEdge && netEdge.options) {
+                        netEdge.options.title = update.title;
+                    }
+                }
+            }
+        });
+        if (updates.length > 0) {
+            this._edges.update(updates);
+        }
     }
 }

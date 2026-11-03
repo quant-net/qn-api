@@ -73,4 +73,15 @@ export class DebugPanel {
             panel.scrollTop = panel.scrollHeight;
         }
     }
+
+    /**
+     * Clear all buffered debug messages and empty the textarea.
+     */
+    clear() {
+        this._messages = [];
+        const panel = document.getElementById(this._panelId);
+        if (panel) {
+            panel.value = '';
+        }
+    }
 }

@@ -96,19 +96,73 @@ class TestTopologyStateRankingAndErrors:
             except RuntimeError as exc:
                 assert "Topology request failed" in str(exc)
 
+    def test_get_topology_includes_links_omitted_by_controller_when_down(self):
+        """When get_topo omits DOWN links under QUANTNET_LINK_ADJACENCY=true, _get_topology synthesizes them from get_link_states."""
+        topo_without_down_edges = [{
+            "directed": True,
+            "multigraph": False,
+            "graph": {},
+            "nodes": [
+                {"id": "QPU-1", "type": "MNode"},
+                {"id": "QPU-2", "type": "MNode"},
+                {"id": "BSM-1_2", "type": "BSMNode"},
+            ],
+            "edges": [],
+            "num_nodes": 3,
+            "num_qubits": 2,
+            "num_channels": 2,
+        }]
+        link_states = [
+            {
+                "src_cid": "QPU-1",
+                "dst_cid": "BSM-1_2",
+                "channel_id": "3",
+                "is_quantum": True,
+                "state": "DOWN",
+            },
+            {
+                "src_cid": "BSM-1_2",
+                "dst_cid": "QPU-1",
+                "channel_id": "3",
+                "is_quantum": False,
+                "state": "CONTROL_UP",
+            },
+        ]
+        with patch.object(main, "get_topo", AsyncMock(return_value=topo_without_down_edges)), \
+                patch.object(main, "get_link_states", AsyncMock(return_value=link_states)):
+            topo = asyncio.run(main._get_topology())
+
+        edges_by_key = {(e["from"], e["to"], e["channel_type"]): e for e in topo["edges"]}
+        assert ("QPU-1", "BSM-1_2", "quantum") in edges_by_key
+        assert ("BSM-1_2", "QPU-1", "classical") in edges_by_key
+
+        q_edge = edges_by_key[("QPU-1", "BSM-1_2", "quantum")]
+        assert q_edge["color"] == "#cccccc"
+        assert q_edge["width"] == 1
+        assert q_edge["dashes"] == [2, 4]
+
+        c_edge = edges_by_key[("BSM-1_2", "QPU-1", "classical")]
+        assert c_edge["color"] == "purple"
+        assert c_edge["width"] == 2
+        assert c_edge["dashes"] is False
+
 
 class TestDashboardRenderingAndFiltering:
     """Regression tests for _dashboard node coloring, RBAC filtering, and controller failure fallback."""
 
     def test_dashboard_colors_nodes_by_agent_state(self):
-        """Verify _dashboard maps IN_SPEC -> #32CD32, OUT_OF_SPEC -> #FF0000, and other states -> grey."""
+        """Verify _dashboard maps IN_SPEC -> #32CD32, OUT_OF_SPEC -> orange, and other/stale states -> UNKNOWN (grey)."""
         nodes_payload = [
             {"systemSettings": {"ID": "QPU-1"}, "state": {"value": "IN_SPEC"}},
             {"systemSettings": {"ID": "QPU-2"}, "state": {"value": "OUT_OF_SPEC"}},
             {"systemSettings": {"ID": "BSM-1"}, "state": {"value": "CALIBRATING"}},
         ]
+        link_states_payload = [
+            {"src_cid": "BSM-1", "dst_cid": "QPU-1", "channel_id": "1", "state": "CONTROL_UP"},
+            {"src_cid": "QPU-1", "dst_cid": "QPU-2", "channel_id": "2", "state": "CONTROL_UP"},
+        ]
         with patch.object(main, "get_topo", AsyncMock(return_value=_make_topo_payload())), \
-                patch.object(main, "get_link_states", AsyncMock(return_value=[])), \
+                patch.object(main, "get_link_states", AsyncMock(return_value=link_states_payload)), \
                 patch.object(main, "get_nodes", AsyncMock(return_value=nodes_payload)), \
                 patch.object(main, "get_experiments", AsyncMock(return_value=[])), \
                 patch.object(main, "get_calibrations", AsyncMock(return_value=[])):
@@ -118,8 +172,13 @@ class TestDashboardRenderingAndFiltering:
 
         topo_nodes = {n["id"]: n for n in resp.context["data"]["topology"]["nodes"]}
         assert topo_nodes["QPU-1"]["color"] == "#32CD32"
-        assert topo_nodes["QPU-2"]["color"] == "#FF0000"
+        assert topo_nodes["QPU-2"]["color"] == "orange"
         assert topo_nodes["BSM-1"]["color"] == "grey"
+
+        # Links incident to UNKNOWN node BSM-1 are forced to DOWN in dashboard payload
+        ls_by_pair = {(ls["src_cid"], ls["dst_cid"]): ls["state"] for ls in resp.context["data"]["link_states"]}
+        assert ls_by_pair[("BSM-1", "QPU-1")] == "DOWN"
+        assert ls_by_pair[("QPU-1", "QPU-2")] == "CONTROL_UP"
 
     def test_dashboard_non_admin_filters_topology_and_link_states(self):
         """Verify non-admin users only see nodes, edges, and link_states along their experiment paths."""
@@ -193,15 +252,55 @@ class TestRouterAndLinkStateUtilities:
         mock_db = MagicMock()
         mock_db.handler.return_value = mock_handler
 
+        linkstate_mod._CONFIG = None
         with patch.object(linkstate_mod, "init_async_broker_config"), \
                 patch.object(linkstate_mod, "init_async_collection_config"), \
                 patch.object(linkstate_mod, "AsyncAbstractDatabase", return_value=mock_db):
             res = asyncio.run(linkstate_mod.get_link_states())
             assert res == sample_docs
 
+        linkstate_mod._CONFIG = None
         with patch.object(linkstate_mod, "init_async_broker_config", side_effect=RuntimeError("db down")):
             res_err = asyncio.run(linkstate_mod.get_link_states())
             assert res_err == []
+
+    def test_get_link_states_forces_links_of_stale_nodes_to_down(self):
+        """Verify classical/quantum links incident to stale/offline nodes (last_seen > 20s or <= 0) are forced DOWN."""
+        import time as _time
+        now = _time.time()
+        sample_links = [
+            {"src_cid": "BSM-1_2", "dst_cid": "QPU-1", "channel_id": "1", "state": "CONTROL_UP"},
+            {"src_cid": "BSM-1_2", "dst_cid": "QPU-2", "channel_id": "2", "state": "CONTROL_UP"},
+            {"src_cid": "QPU-2", "dst_cid": "SWITCH-1", "channel_id": "3", "state": "CONTROL_UP"},
+        ]
+        sample_nodes = [
+            {"systemSettings": {"ID": "QPU-1"}, "last_seen": 0},
+            {"systemSettings": {"ID": "BSM-1_2"}, "last_seen": now - 45.0},
+            {"systemSettings": {"ID": "QPU-2"}, "last_seen": now - 2.0},
+            {"systemSettings": {"ID": "SWITCH-1"}, "last_seen": now - 1.0},
+        ]
+        link_handler = MagicMock()
+        link_handler.find = AsyncMock(return_value=sample_links)
+        node_handler = MagicMock()
+        node_handler.find = AsyncMock(return_value=sample_nodes)
+
+        def _handler_side_effect(model):
+            if model == linkstate_mod.DBmodel.LinkState:
+                return link_handler
+            return node_handler
+
+        mock_db = MagicMock()
+        mock_db.handler.side_effect = _handler_side_effect
+
+        with patch.object(linkstate_mod, "init_async_broker_config"), \
+                patch.object(linkstate_mod, "init_async_collection_config"), \
+                patch.object(linkstate_mod, "AsyncAbstractDatabase", return_value=mock_db):
+            res = asyncio.run(linkstate_mod.get_link_states())
+
+        by_ch = {d["channel_id"]: d["state"] for d in res}
+        assert by_ch["1"] == "DOWN"
+        assert by_ch["2"] == "DOWN"
+        assert by_ch["3"] == "CONTROL_UP"
 
 
 class TestMainHtmlTemplateConventions:
@@ -224,13 +323,70 @@ class TestMainHtmlTemplateConventions:
         assert "border-top:1px dotted #aaa;" in html
         assert "DOWN" in html
 
-        # Node state legend colors: IN_SPEC (#32CD32), OUT_OF_SPEC (#FF0000), UNKNOWN (grey)
+        # Node state legend colors: IN_SPEC (#32CD32), OUT_OF_SPEC (orange), UNKNOWN (grey)
         assert "color: #32CD32;" in html
         assert "IN_SPEC" in html
-        assert "color: #FF0000;" in html
+        assert "color: orange;" in html
         assert "OUT_OF_SPEC" in html
         assert "color: grey;" in html
 
         # Probe status tables use single unified Latency / Latency (Photons) column headers
         assert "<th>Latency</th>" in html
         assert "<th>Latency (Photons)</th>" in html
+
+    def test_dashboard_pages_and_navbar_layout(self):
+        """Ensure main.html separates contents into 4 pages with a left navigation panel and no duplicate navbar tabs."""
+        html = (_REPO_ROOT / "templates" / "main.html").read_text(encoding="utf-8")
+        navbar = (_REPO_ROOT / "templates" / "components" / "navbar.html").read_text(encoding="utf-8")
+
+        # Left navigation sidebar panel in main.html (and no duplicate page links in top navbar)
+        assert 'id="dashboard-sidebar"' in html
+        assert 'flex-column' in html
+        assert 'data-page-nav=' not in navbar
+
+        # 4 distinct page sections in main.html
+        assert 'id="page-topology"' in html
+        assert 'id="page-links"' in html
+        assert 'id="page-experiments"' in html
+        assert 'id="page-debug"' in html
+
+        # Left sidebar page tabs in main.html
+        assert 'id="page-tab-topology"' in html
+        assert 'id="page-tab-links"' in html
+        assert 'id="page-tab-experiments"' in html
+        assert 'id="page-tab-debug"' in html
+
+        # Experiments page has dropdown menu containing Agent Ping and New EGP
+        assert 'id="experiments-operations-dropdown"' in html
+        assert 'id="experimentsActionsDropdown"' in html
+        assert 'New EGP (Entanglement Generation)' in html
+        assert 'Agent Ping' in html
+
+        # Verify /dashboard/{page} redirects to /dashboard#{page}
+        resp_links = asyncio.run(main.dashboard_subpage("links", user={"username": "admin", "role": "admin"}))
+        assert resp_links.headers["location"] == "/dashboard#links"
+
+        resp_invalid = asyncio.run(main.dashboard_subpage("nonexistent", user={"username": "admin", "role": "admin"}))
+        assert resp_invalid.headers["location"] == "/dashboard#topology"
+
+    def test_get_calibration_last_omits_none_parameters(self):
+        """Ensure QuantNetClient.getCalibration(last=True) omits None parameter keys so schema validation succeeds."""
+        from api.core.mq.qnrpc import QuantNetClient
+
+        qclient = QuantNetClient.__new__(QuantNetClient)
+        captured = {}
+
+        async def _fake_call(cmd, payload, result_key=None):
+            captured["cmd"] = cmd
+            captured["payload"] = payload
+            captured["result_key"] = result_key
+            return [{"id": "cal-last-1"}]
+
+        qclient._call = _fake_call
+        res = asyncio.run(qclient.getCalibration(last=True))
+        assert res == [{"id": "cal-last-1"}]
+        assert captured["cmd"] == "calibrate"
+        assert captured["payload"] == {"type": "getLast", "parameters": {}}
+        assert captured["result_key"] == "calibrations"
+
+

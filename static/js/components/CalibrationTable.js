@@ -108,16 +108,18 @@ export class CalibrationTable {
             // Assign chart icon click
             if (this._onOpenChart) {
                 const openChart = this._onOpenChart;
+                const store = this._calibrations;
                 row.querySelector('.cal-chart-icon').onclick = function () {
-                    openChart();
+                    openChart((store && calib.id && store[calib.id]) ? store[calib.id] : calib);
                 };
             }
 
             // Assign info icon click
             if (this._onOpenModal) {
                 const openModal = this._onOpenModal;
+                const store = this._calibrations;
                 row.querySelector('.cal-info-icon').onclick = function () {
-                    openModal(calib);
+                    openModal((store && calib.id && store[calib.id]) ? store[calib.id] : calib);
                 };
             }
 

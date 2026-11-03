@@ -11,6 +11,7 @@ import { ProbeTable } from './components/ProbeTable.js';
 import { ExperimentTable } from './components/ExperimentTable.js';
 import { CalibrationTable } from './components/CalibrationTable.js';
 import { TopologyGraph } from './components/TopologyGraph.js';
+import { PageNavigator } from './components/PageNavigator.js';
 import { ExperimentModal } from './components/modals/ExperimentModal.js';
 import { CalibrationDetailsModal } from './components/modals/CalibrationDetailsModal.js';
 import { CalibrationFormModal } from './components/modals/CalibrationFormModal.js';
@@ -107,16 +108,34 @@ export class App {
         this.calibrationTable = new CalibrationTable('calibration-table-body', {
             cardSelector: '#cal-card',
             onOpenModal: (calib) => this.calibDetailsModal.open(calib),
-            onOpenChart: () => this.polChart.openModal(),
+            onOpenChart: (calib) => this.polChart.openModal(calib),
             calibrations: this.calibrations
         });
         this.topology = new TopologyGraph('topology-container', this.eventBus, {
             onDoubleClick: (nodeId) => this.agentModal.openFromTopology(nodeId)
         });
+        this._downAgents = new Set();
         this.agentTable = new AgentTable('agent-table-body', {
             onOpenModal: (agentData) => this.agentModal.open(agentData),
             getTopoNodes: () => this.topology.getNodes(),
-            onStateChange: (agentId, state) => this.topology.updateNodeState(agentId, state)
+            onStateChange: (agentId, state) => {
+                this.topology.updateNodeState(agentId, state);
+                if (
+                    state === 'UNKNOWN' ||
+                    state === 'grey' ||
+                    state === 'dead' ||
+                    state === 'unknown'
+                ) {
+                    this._downAgents.add(agentId);
+                    this.topology.markNodeLinksDown(agentId);
+                    if (this.probeTable) {
+                        this.probeTable.markAgentLinksDown(agentId);
+                    }
+                } else if (this._downAgents && this._downAgents.has(agentId)) {
+                    this._downAgents.delete(agentId);
+                    this._pollLinkStates(false);
+                }
+            }
         });
         this.probeTable = new ProbeTable('probe-table-body', {
             summaryId: 'probe-summary-badges',
@@ -124,11 +143,36 @@ export class App {
             streamCounterId: 'probe-stream-counter',
             getTopoNodes: () => this.topology.getNodes(),
             getTopoEdges: () => this.topology.getEdges(),
+            isAgentUnknown: (agentId) => {
+                const n = this.nodes && this.nodes[agentId];
+                if (!n) return false;
+                return (
+                    n.state === 'UNKNOWN' ||
+                    n.state === 'dead' ||
+                    n.state === 'unknown' ||
+                    (typeof n.lastSeen === 'number' && n.lastSeen > 20)
+                );
+            },
             onLinkUpdated: (ls) => {
                 if (this.topology && ls) {
                     this.topology.updateLinkState(
                         ls.src_cid, ls.dst_cid, ls.state, ls
                     );
+                }
+                this._updatePageBadges();
+            }
+        });
+
+        this.pageNavigator = new PageNavigator({
+            defaultPage: 'topology',
+            onPageChange: (page) => {
+                if (page === 'topology' && this.topology) {
+                    this.topology.refreshView();
+                    if (typeof setTimeout === 'function') {
+                        setTimeout(() => this.topology.refreshView(), 50);
+                    }
+                } else if (page === 'debug' && this.debugPanel) {
+                    this.debugPanel.flush();
                 }
             }
         });
@@ -136,7 +180,9 @@ export class App {
         // ── Instantiate chart components ─────────────────────────────────
         this.bsmChart = new BsmChart('bsm-chart');
         this.homChart = new HomChart('hom-chart');
-        this.polChart = new PolTrackingChart('pol-chart', 'polChartModal');
+        this.polChart = new PolTrackingChart('pol-chart', 'polChartModal', {
+            apiClient: this.apiClient
+        });
         this.ttChart = new TimeTaggerChart({
             wavepacketUCB: 'wavepacketChartUCB',
             collectionUCB: 'collectionRateChartUCB',
@@ -174,14 +220,65 @@ export class App {
         setInterval(() => {
             this.agentTable.incrementLastSeen(this.nodes);
             this.probeTable.incrementAge();
+            this._updatePageBadges();
         }, 1000);
 
         // ── Page load ────────────────────────────────────────────────────
         window.onload = () => this._onLoad();
     }
 
+    /**
+     * Switch the active dashboard page ('topology', 'links', 'experiments', 'debug').
+     * @param {string} pageId
+     * @param {Object} [options]
+     * @returns {string}
+     */
+    switchPage(pageId, options = {}) {
+        return this.pageNavigator.switchPage(pageId, options);
+    }
+
+    /**
+     * Update live summary count badges on the dashboard page navigation tabs.
+     * @private
+     */
+    _updatePageBadges() {
+        if (typeof document === 'undefined') return;
+
+        const agentsBadge = document.getElementById('nav-badge-agents');
+        if (agentsBadge) {
+            const nodeEntries = Object.values(this.nodes || {});
+            const totalAgents = nodeEntries.length;
+            const onlineAgents = nodeEntries.filter(
+                n => n && n.state && n.state !== 'UNKNOWN' && n.state !== 'dead' && n.state !== 'unknown'
+            ).length;
+            agentsBadge.textContent = `${onlineAgents}/${totalAgents}`;
+        }
+
+        const linksBadge = document.getElementById('nav-badge-links');
+        if (linksBadge && this.probeTable) {
+            const { up, total } = this.probeTable.getLinkSummary();
+            linksBadge.textContent = `${up}/${total}`;
+        }
+
+        const expBadge = document.getElementById('nav-badge-experiments');
+        if (expBadge) {
+            const expCount = (this.experimentStore.getExperiments() || []).filter(
+                e => e && e.id && e.type === 'experiment'
+            ).length;
+            const calCount = Object.keys(this.calibrations || {}).length;
+            expBadge.textContent = String(expCount + calCount);
+        }
+
+        const debugBadge = document.getElementById('nav-badge-debug');
+        if (debugBadge && this.debugPanel) {
+            debugBadge.textContent = String((this.debugPanel._messages || []).length);
+        }
+    }
+
     /** @private */
     _onLoad() {
+        const initialPage = this.pageNavigator.resolveInitialPage();
+        this.pageNavigator.switchPage(initialPage, { updateHash: false });
         this.topology.draw(this.experimentStore.getTopology());
         Object.entries(this.nodes || {}).forEach(([id, node]) => {
             if (node && node.state) {
@@ -191,10 +288,13 @@ export class App {
         this.mqttClient.connect();
         this.agentTable.render(this.nodes);
         this.probeTable.loadFromServer(this.initialLinkStates);
-        // Fetch fresh link_states from API on load and poll periodically as fallback
+        // Fetch fresh link_states and node states from API on load and poll periodically as fallback
         this._isPollingLinks = false;
-        this._pollLinkStates(false);
-        setInterval(() => this._pollLinkStates(true), 5000);
+        this._isPollingNodes = false;
+        this._pollNodeStates().finally(() => this._pollLinkStates(false));
+        setInterval(() => {
+            this._pollNodeStates().finally(() => this._pollLinkStates(true));
+        }, 5000);
         this.experimentTable.render(
             this.experimentStore.getExperiments(),
             this.expSortDescending
@@ -210,6 +310,7 @@ export class App {
             this.agentStore.nodeList()
         );
         this.spgModal.populateSources(this.agentStore.nodeList());
+        this._updatePageBadges();
     }
 
     /** @private */
@@ -231,6 +332,55 @@ export class App {
     }
 
     /** @private */
+    _pollNodeStates() {
+        if (this._isPollingNodes) return Promise.resolve();
+        if (typeof document !== 'undefined' && document.hidden) return Promise.resolve();
+        this._isPollingNodes = true;
+        return fetch('/api/node')
+            .then(r => r.ok ? r.json() : null)
+            .then(list => {
+                if (!Array.isArray(list)) return;
+                const nowSec = Date.now() / 1000;
+                list.forEach(n => {
+                    const id = n?.systemSettings?.ID;
+                    if (!id || !this.nodes[id]) return;
+                    const entry = this.nodes[id];
+                    const rawState = n?.state?.value;
+                    const normState = (
+                        rawState === 'IN_SPEC' ||
+                        rawState === 'OUT_OF_SPEC' ||
+                        rawState === 'PARTIAL_OUT_OF_SPEC'
+                    ) ? rawState : 'UNKNOWN';
+
+                    if (typeof n.last_seen === 'number' && n.last_seen > 0) {
+                        const age = Math.max(0, Math.round(nowSec - n.last_seen));
+                        entry.lastSeen = age;
+                        entry._unseenTicks = 0;
+                        if (age <= 20 && normState !== 'UNKNOWN') {
+                            entry.state = normState;
+                            entry.lastState = normState;
+                        } else {
+                            entry.state = 'UNKNOWN';
+                        }
+                    } else if (n.last_seen === 0 || normState === 'UNKNOWN') {
+                        entry.state = 'UNKNOWN';
+                        if (typeof entry.lastSeen === 'number' && entry.lastSeen <= 20) {
+                            entry.lastSeen = 21;
+                        }
+                    } else if (entry.lastSeen !== 'never' && entry.lastSeen <= 20) {
+                        entry.state = normState;
+                        entry.lastState = normState;
+                    }
+                });
+                this.agentTable.updateLastSeenDisplay(this.nodes);
+            })
+            .catch(() => {})
+            .finally(() => {
+                this._isPollingNodes = false;
+            });
+    }
+
+    /** @private */
     _wireEventBus() {
         const eb = this.eventBus;
 
@@ -238,6 +388,7 @@ export class App {
         eb.on('mqtt:agent:heartbeat', ({ rid, raw }) => {
             if (!this.nodes[rid]) return;
             this.nodes[rid].lastSeen = 0;
+            this.nodes[rid]._unseenTicks = 0;
             const icon = document.querySelector(`.status-icon[data-id="${rid}"]`);
             if (icon) {
                 icon.classList.add('pulse');
@@ -250,14 +401,50 @@ export class App {
         // Agent state change
         eb.on('mqtt:agent:state', ({ rid, value, raw }) => {
             if (!this.nodes[rid]) return;
-            this.nodes[rid].iconColor = stateToIconColor(raw);
-            this.nodes[rid].lastSeen = 0;
-            this.nodes[rid].state = value;
+            const normState = (
+                value === 'IN_SPEC' ||
+                value === 'OUT_OF_SPEC' ||
+                value === 'PARTIAL_OUT_OF_SPEC'
+            ) ? value : 'UNKNOWN';
+            this.nodes[rid].state = normState;
+            this.nodes[rid].iconColor = stateToIconColor({ value: normState });
+            if (normState === 'UNKNOWN') {
+                if (typeof this.nodes[rid].lastSeen === 'number' && this.nodes[rid].lastSeen <= 20) {
+                    this.nodes[rid].lastSeen = 21;
+                }
+            } else {
+                this.nodes[rid].lastSeen = 0;
+                this.nodes[rid]._unseenTicks = 0;
+                this.nodes[rid].lastState = normState;
+            }
             this.agentTable.updateStatusIcon(this.nodes, rid, stateToIconColor);
         });
 
         // Link & quantum probe state update
         eb.on('mqtt:link:stateUpdate', (payload) => {
+            if (payload && (payload.state === 'CONTROL_UP' || payload.state === 'QUANTUM_UP')) {
+                let revivedNode = false;
+                [payload.src_cid, payload.dst_cid].forEach(cid => {
+                    const n = cid && this.nodes && this.nodes[cid];
+                    if (
+                        n &&
+                        (
+                            n.state === 'UNKNOWN' ||
+                            n.state === 'dead' ||
+                            n.state === 'unknown' ||
+                            n.lastSeen === 'never' ||
+                            (typeof n.lastSeen === 'number' && n.lastSeen > 20)
+                        )
+                    ) {
+                        n.lastSeen = 0;
+                        n._unseenTicks = 0;
+                        revivedNode = true;
+                    }
+                });
+                if (revivedNode) {
+                    this.agentTable.updateLastSeenDisplay(this.nodes);
+                }
+            }
             this.probeTable.handleUpdate(payload);
             if (payload && payload.raw) {
                 const rawVal = payload.raw.value;
@@ -440,6 +627,7 @@ export class App {
                             if (c && c.id) {
                                 this.calibrationStore.setCalibration(c.id, c);
                                 this.calibrationTable.updateRow(c);
+                                this.polChart.loadFromCalibration(c);
                             }
                         });
                     })
@@ -466,6 +654,34 @@ export class App {
 
     /** @private */
     _wireDomListeners() {
+        // Multi-page navigation (navbar links & dashboard pill tabs)
+        if (typeof document.querySelectorAll === 'function') {
+            document.querySelectorAll('[data-page-nav], [data-page-target]').forEach(el => {
+                el.addEventListener('click', (e) => {
+                    const targetPage = el.getAttribute('data-page-nav') || el.getAttribute('data-page-target');
+                    if (targetPage) {
+                        e.preventDefault();
+                        this.switchPage(targetPage);
+                    }
+                });
+            });
+        }
+
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('hashchange', () => {
+                if (window.location && window.location.hash) {
+                    this.switchPage(window.location.hash, { updateHash: false });
+                }
+            });
+        }
+
+        // Clear MQ Debug log button
+        document.getElementById('clear-debug-btn')
+            ?.addEventListener('click', () => {
+                this.debugPanel.clear();
+                this._updatePageBadges();
+            });
+
         // Sort headers
         document.getElementById('exp-time-header')
             ?.addEventListener('click', () => {

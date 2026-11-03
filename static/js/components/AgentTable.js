@@ -88,7 +88,10 @@ export class AgentTable {
     incrementLastSeen(nodes) {
         Object.values(nodes).forEach(node => {
             if (node.lastSeen === 'never') {
-                // only increment if we have seen a heartbeat
+                node._unseenTicks = (node._unseenTicks || 0) + 1;
+                if (node._unseenTicks > 20) {
+                    node.lastSeen = node._unseenTicks;
+                }
             } else {
                 node.lastSeen++;
             }
@@ -97,7 +100,7 @@ export class AgentTable {
     }
 
     /**
-     * Update table display for "Last Seen" column and detect dead agents.
+     * Update table display for "Last Seen" column and detect unknown/offline agents.
      * @param {Object} nodes - Map of agentId → agent data
      */
     updateLastSeenDisplay(nodes) {
@@ -107,20 +110,36 @@ export class AgentTable {
             cell.textContent = nodes[agentID].lastSeen;
 
             if (nodes[agentID].lastSeen === 'never') {
-                const st = nodes[agentID].state;
-                const iconColor = (st === 'IN_SPEC' || st === 'OUT_OF_SPEC')
-                    ? stateToIconColor({ value: st })
-                    : 'orange';
+                const rawSt = nodes[agentID].state;
+                const st = (
+                    rawSt === 'IN_SPEC' ||
+                    rawSt === 'OUT_OF_SPEC' ||
+                    rawSt === 'PARTIAL_OUT_OF_SPEC'
+                ) ? rawSt : 'UNKNOWN';
+                nodes[agentID].state = st;
+                const iconColor = stateToIconColor({ value: st });
                 this.updateStatusIcon(nodes, agentID, iconColor);
             } else if (nodes[agentID].lastSeen > 20) {
-                if (nodes[agentID].state !== 'dead') {
-                    nodes[agentID].lastState = nodes[agentID].state;
-                    nodes[agentID].state = 'dead';
+                if (nodes[agentID].state !== 'UNKNOWN') {
+                    const prev = nodes[agentID].state;
+                    if (
+                        prev === 'IN_SPEC' ||
+                        prev === 'OUT_OF_SPEC' ||
+                        prev === 'PARTIAL_OUT_OF_SPEC'
+                    ) {
+                        nodes[agentID].lastState = prev;
+                    }
+                    nodes[agentID].state = 'UNKNOWN';
                 }
-                this.updateStatusIcon(nodes, agentID, '#FF0000');
+                this.updateStatusIcon(nodes, agentID, 'grey');
             } else {
-                if (nodes[agentID].state === 'dead') {
-                    nodes[agentID].state = nodes[agentID].lastState;
+                nodes[agentID]._unseenTicks = 0;
+                if (
+                    nodes[agentID].state === 'UNKNOWN' ||
+                    nodes[agentID].state === 'dead' ||
+                    nodes[agentID].state === 'unknown'
+                ) {
+                    nodes[agentID].state = nodes[agentID].lastState || 'IN_SPEC';
                 }
                 const iconColor = stateToIconColor({ value: nodes[agentID].state });
                 this.updateStatusIcon(nodes, agentID, iconColor);
@@ -137,6 +156,12 @@ export class AgentTable {
     updateStatusIcon(nodes, agentID, color) {
         const icon = document.querySelector(`.status-icon[data-id="${agentID}"]`);
         const scell = document.querySelector(`.agent-state[data-id="${agentID}"]`);
+        if (nodes[agentID]) {
+            const st = nodes[agentID].state;
+            if (st === 'dead' || st === 'unknown' || !st) {
+                nodes[agentID].state = 'UNKNOWN';
+            }
+        }
         const resolvedColor = typeof color === 'function'
             ? color({ value: nodes[agentID]?.state })
             : color;
@@ -150,7 +175,7 @@ export class AgentTable {
             scell.textContent = nodes[agentID].state;
         }
         if (this._onStateChange) {
-            this._onStateChange(agentID, resolvedColor);
+            this._onStateChange(agentID, nodes[agentID]?.state || resolvedColor);
         }
     }
 

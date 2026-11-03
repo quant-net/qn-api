@@ -147,14 +147,17 @@ export class ExperimentModal {
         if (agent.result) {
             const summaryItems = {};
             Object.entries(agent.result).forEach(([key, value]) => {
-                if (key === 'results' && typeof value === 'object') {
+                if (key === 'results' && typeof value === 'object' && value !== null) {
                     Object.entries(value).forEach(([plotKey, plotVal]) => {
                         summaryItems[plotKey] = Array.isArray(plotVal)
                             ? `[${plotVal.length} data points]`
                             : plotVal;
                     });
                 } else if (Array.isArray(value)) {
-                    summaryItems[key] = `[${value.length} items]`;
+                    const isPrimitiveShort = value.length <= 10 && value.every(v => typeof v !== 'object' || v === null);
+                    summaryItems[key] = isPrimitiveShort ? value.join(', ') : `[${value.length} items]`;
+                } else if (typeof value === 'object' && value !== null && Object.keys(value).length === 0) {
+                    // Omit empty objects (e.g., empty parameters dict)
                 } else {
                     summaryItems[key] = value;
                 }

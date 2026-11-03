@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 
 import { EventBus } from '../../static/js/core/EventBus.js';
 import { MqttClient } from '../../static/js/core/MqttClient.js';
+import { AgentStore } from '../../static/js/models/AgentStore.js';
 import { TopologyGraph } from '../../static/js/components/TopologyGraph.js';
 import { AgentTable } from '../../static/js/components/AgentTable.js';
 import { ProbeTable } from '../../static/js/components/ProbeTable.js';
 import { DebugPanel } from '../../static/js/components/DebugPanel.js';
+import { PageNavigator } from '../../static/js/components/PageNavigator.js';
 import { CalibrationChart } from '../../static/js/components/charts/CalibrationChart.js';
+import { PolTrackingChart } from '../../static/js/components/charts/PolTrackingChart.js';
 import { stateToIconColor } from '../../static/js/utils/formatters.js';
 
 /**
@@ -32,6 +35,14 @@ class MockDataSet {
 
     forEach(fn) {
         this._items.forEach(val => fn(val));
+    }
+
+    add(items) {
+        const list = Array.isArray(items) ? items : [items];
+        list.forEach((item, idx) => {
+            const id = item.id !== undefined ? item.id : `edge-added-${this._items.size}-${idx}`;
+            this._items.set(id, { ...item, id });
+        });
     }
 
     update(updates) {
@@ -139,7 +150,8 @@ function setupMockDom(elementsById = {}) {
 
 test('stateToIconColor maps IN_SPEC, OUT_OF_SPEC, and fallback states consistently', () => {
     assert.equal(stateToIconColor({ value: 'IN_SPEC' }), '#32CD32');
-    assert.equal(stateToIconColor({ value: 'OUT_OF_SPEC' }), '#FF0000');
+    assert.equal(stateToIconColor({ value: 'OUT_OF_SPEC' }), 'orange');
+    assert.equal(stateToIconColor({ value: 'PARTIAL_OUT_OF_SPEC' }), 'orange');
     assert.equal(stateToIconColor({ value: 'UNKNOWN' }), 'grey');
     assert.equal(stateToIconColor({ value: 'dead' }), 'grey');
     assert.equal(stateToIconColor(null), 'grey');
@@ -310,20 +322,20 @@ test('TopologyGraph and AgentTable coordinate node fill and border colors accura
     assert.equal(node.color.background, '#32CD32');
     assert.equal(node.color.border, '#FF0000');
 
-    // If agent state changes to OUT_OF_SPEC while hovered, fill becomes #FF0000 and hover border stays #FF0000
+    // If agent state changes to OUT_OF_SPEC while hovered, fill becomes orange and hover border stays #FF0000
     graph.updateNodeState('QPU-1', 'OUT_OF_SPEC');
     node = graph.getNodes().get('QPU-1');
-    assert.equal(node.color.background, '#FF0000');
+    assert.equal(node.color.background, 'orange');
     assert.equal(node.color.border, '#FF0000');
 
-    // Unhover restores border to #666666 and borderWidth: 1 while keeping the updated #FF0000 fill
+    // Unhover restores border to #666666 and borderWidth: 1 while keeping the updated orange fill
     agentTable.highlightNode('QPU-1', false);
     node = graph.getNodes().get('QPU-1');
     assert.equal(node.borderWidth, 1);
-    assert.equal(node.color.background, '#FF0000');
+    assert.equal(node.color.background, 'orange');
     assert.equal(node.color.border, '#666666');
 
-    // Simulate dead transition (>20s without heartbeat) and recovery
+    // Simulate UNKNOWN transition (>20s without heartbeat) and recovery
     const lastSeenCell = createEl('td');
     lastSeenCell.setAttribute('data-id', 'QPU-1');
     const iconEl = createEl('span');
@@ -337,10 +349,11 @@ test('TopologyGraph and AgentTable coordinate node fill and border colors accura
     };
     agentTable.incrementLastSeen(nodesMap);
     assert.equal(nodesMap['QPU-1'].lastSeen, 21);
-    assert.equal(nodesMap['QPU-1'].state, 'dead');
+    assert.equal(nodesMap['QPU-1'].state, 'UNKNOWN');
     node = graph.getNodes().get('QPU-1');
-    assert.equal(node.color.background, '#FF0000');
-    assert.equal(iconEl.style.backgroundColor, '#FF0000');
+    assert.equal(node.color.background, 'grey');
+    assert.equal(iconEl.style.backgroundColor, 'grey');
+    assert.equal(stateCell.textContent, 'UNKNOWN');
 
     // Heartbeat arrives -> lastSeen reset to 0 -> restores IN_SPEC and #32CD32
     nodesMap['QPU-1'].lastSeen = 0;
@@ -595,5 +608,460 @@ test('Long-running dashboard stability: skips redundant DataSet updates, prevent
     assert.equal(hist.length, 50);
     assert.deepEqual(hist[0].result, { idx: 64 });
 });
+
+test('Bringing down QPU-1 and BSM-1_2 transitions both to UNKNOWN (grey) and marks classical/quantum links DOWN while keeping QPU-2 IN_SPEC', () => {
+    const { registry, createEl } = setupMockDom({
+        'topo-container': null,
+        'agent-tbody': null,
+        'probe-tbody': null,
+        'probe-summary-badges': null,
+        'probe-history-table-body': null,
+        'probe-stream-counter': null
+    });
+
+    const bus = new EventBus();
+    const store = new AgentStore(bus);
+    const nowSec = Date.now() / 1000;
+    store.loadFromServer([
+        { systemSettings: { ID: 'QPU-1', type: 'MNode' }, state: { value: 'IN_SPEC' }, last_seen: nowSec - 2 },
+        { systemSettings: { ID: 'BSM-1_2', type: 'BSMNode' }, state: { value: 'IN_SPEC' } }, // lastSeen: 'never'
+        { systemSettings: { ID: 'QPU-2', type: 'MNode' }, state: { value: 'IN_SPEC' }, last_seen: nowSec - 1 }
+    ]);
+    const nodes = store.getAll();
+
+    const graph = new TopologyGraph('topo-container', bus);
+    graph.draw({
+        nodes: [
+            { id: 'QPU-1', label: 'QPU-1', color: '#32CD32' },
+            { id: 'BSM-1_2', label: 'BSM-1_2', color: '#32CD32' },
+            { id: 'QPU-2', label: 'QPU-2', color: '#32CD32' }
+        ],
+        edges: [
+            {
+                id: 'e-c-bsm-qpu1',
+                from: 'BSM-1_2',
+                to: 'QPU-1',
+                channel_type: 'classical',
+                base_color: 'purple',
+                color: 'purple',
+                width: 2,
+                opacity: 0.9,
+                dashes: false,
+                title: 'classical (CONTROL_UP)'
+            },
+            {
+                id: 'e-q-qpu1-bsm',
+                from: 'QPU-1',
+                to: 'BSM-1_2',
+                channel_type: 'quantum',
+                base_color: 'blue',
+                color: 'blue',
+                width: 3,
+                opacity: 1.0,
+                dashes: false,
+                title: 'quantum (QUANTUM_UP)'
+            },
+            {
+                id: 'e-c-qpu1-qpu2',
+                from: 'QPU-1',
+                to: 'QPU-2',
+                channel_type: 'classical',
+                base_color: 'purple',
+                color: 'purple',
+                width: 2,
+                opacity: 0.9,
+                dashes: false,
+                title: 'classical (CONTROL_UP)'
+            }
+        ]
+    });
+
+    const probeTable = new ProbeTable('probe-tbody', {
+        getTopoNodes: () => graph.getNodes(),
+        getTopoEdges: () => graph.getEdges(),
+        isAgentUnknown: (agentId) => {
+            const n = nodes[agentId];
+            return Boolean(n && (n.state === 'UNKNOWN' || (typeof n.lastSeen === 'number' && n.lastSeen > 20)));
+        },
+        onLinkUpdated: (ls) => {
+            graph.updateLinkState(ls.src_cid, ls.dst_cid, ls.state, ls);
+        }
+    });
+
+    probeTable.loadFromServer([
+        { src_cid: 'BSM-1_2', dst_cid: 'QPU-1', channel_id: '1', is_quantum: false, state: 'CONTROL_UP' },
+        { src_cid: 'QPU-1', dst_cid: 'BSM-1_2', channel_id: '2', is_quantum: true, state: 'QUANTUM_UP' },
+        { src_cid: 'QPU-1', dst_cid: 'QPU-2', channel_id: '1', is_quantum: false, state: 'CONTROL_UP' }
+    ]);
+
+    const agentTable = new AgentTable('agent-tbody', {
+        getTopoNodes: () => graph.getNodes(),
+        onStateChange: (agentId, state) => {
+            graph.updateNodeState(agentId, state);
+            if (state === 'UNKNOWN' || state === 'grey') {
+                graph.markNodeLinksDown(agentId);
+                probeTable.markAgentLinksDown(agentId);
+            }
+        }
+    });
+
+    // Setup DOM cells for all 3 agents
+    const cells = [];
+    registry._statusIcons = {};
+    registry._stateCells = {};
+    ['QPU-1', 'BSM-1_2', 'QPU-2'].forEach(id => {
+        const lsCell = createEl('td');
+        lsCell.setAttribute('data-id', id);
+        cells.push(lsCell);
+        registry._statusIcons[id] = createEl('span');
+        registry._stateCells[id] = createEl('td');
+    });
+    registry._lastSeenCells = cells;
+
+    // Advance 21 ticks: QPU-2 keeps sending heartbeats (lastSeen reset to 0),
+    // while QPU-1 (numeric lastSeen) and BSM-1_2 (started at 'never') are down
+    for (let tick = 0; tick < 21; tick++) {
+        nodes['QPU-2'].lastSeen = 0;
+        agentTable.incrementLastSeen(nodes);
+    }
+
+    // Both QPU-1 and BSM-1_2 must be UNKNOWN (grey) in AgentTable and TopologyGraph
+    assert.equal(nodes['QPU-1'].state, 'UNKNOWN');
+    assert.equal(nodes['BSM-1_2'].state, 'UNKNOWN');
+    assert.equal(registry._stateCells['QPU-1'].textContent, 'UNKNOWN');
+    assert.equal(registry._stateCells['BSM-1_2'].textContent, 'UNKNOWN');
+    assert.equal(registry._statusIcons['QPU-1'].style.backgroundColor, 'grey');
+    assert.equal(registry._statusIcons['BSM-1_2'].style.backgroundColor, 'grey');
+    assert.equal(graph.getNodes().get('QPU-1').color.background, 'grey');
+    assert.equal(graph.getNodes().get('BSM-1_2').color.background, 'grey');
+
+    // QPU-2 must remain IN_SPEC (#32CD32 green)
+    assert.equal(nodes['QPU-2'].state, 'IN_SPEC');
+    assert.equal(registry._stateCells['QPU-2'].textContent, 'IN_SPEC');
+    assert.equal(registry._statusIcons['QPU-2'].style.backgroundColor, '#32CD32');
+    assert.equal(graph.getNodes().get('QPU-2').color.background, '#32CD32');
+
+    // Classical and quantum links touching QPU-1 or BSM-1_2 must be DOWN in both TopologyGraph and ProbeTable
+    for (const edgeId of ['e-c-bsm-qpu1', 'e-q-qpu1-bsm', 'e-c-qpu1-qpu2']) {
+        const edge = graph.getEdges().get(edgeId);
+        assert.equal(edge.color, '#cccccc');
+        assert.equal(edge.width, 1);
+        assert.deepEqual(edge.dashes, [2, 4]);
+        assert.match(edge.title, /\(DOWN\)/);
+    }
+    probeTable._links.forEach(entry => {
+        assert.equal(entry.state, 'DOWN');
+    });
+});
+
+test('Bringing downed agents QPU-1 and BSM-1_2 back up dynamically adds missing links and restores DOWN links in TopologyGraph', () => {
+    const { registry, createEl } = setupMockDom({
+        'topo-container': null,
+        'agent-tbody': null,
+        'probe-tbody': null,
+        'probe-summary-badges': null,
+        'probe-history-table-body': null,
+        'probe-stream-counter': null
+    });
+
+    const bus = new EventBus();
+    const store = new AgentStore(bus);
+    const nowSec = Date.now() / 1000;
+    // Initially QPU-1 and BSM-1_2 are down (UNKNOWN), only QPU-2 is up (IN_SPEC)
+    store.loadFromServer([
+        { systemSettings: { ID: 'QPU-1', type: 'MNode' }, state: { value: 'UNKNOWN' }, last_seen: 0 },
+        { systemSettings: { ID: 'BSM-1_2', type: 'BSMNode' }, state: { value: 'UNKNOWN' }, last_seen: 0 },
+        { systemSettings: { ID: 'QPU-2', type: 'MNode' }, state: { value: 'IN_SPEC' }, last_seen: nowSec - 1 }
+    ]);
+    const nodes = store.getAll();
+
+    // Simulate dashboard loaded while QPU-1 and BSM-1_2 were down:
+    // initial topology has NO edges for QPU-1 or BSM-1_2
+    const graph = new TopologyGraph('topo-container', bus);
+    graph.draw({
+        nodes: [
+            { id: 'QPU-1', label: 'QPU-1', color: 'grey' },
+            { id: 'BSM-1_2', label: 'BSM-1_2', color: 'grey' },
+            { id: 'QPU-2', label: 'QPU-2', color: '#32CD32' }
+        ],
+        edges: []
+    });
+    assert.equal(graph.getEdges().get().length, 0);
+
+    const probeTable = new ProbeTable('probe-tbody', {
+        getTopoNodes: () => graph.getNodes(),
+        getTopoEdges: () => graph.getEdges(),
+        isAgentUnknown: (agentId) => {
+            const n = nodes[agentId];
+            return Boolean(n && (n.state === 'UNKNOWN' || (typeof n.lastSeen === 'number' && n.lastSeen > 20)));
+        },
+        onLinkUpdated: (ls) => {
+            graph.updateLinkState(ls.src_cid, ls.dst_cid, ls.state, ls);
+        }
+    });
+
+    const agentTable = new AgentTable('agent-tbody', {
+        getTopoNodes: () => graph.getNodes(),
+        onStateChange: (agentId, state) => {
+            graph.updateNodeState(agentId, state);
+            if (state === 'UNKNOWN' || state === 'grey') {
+                graph.markNodeLinksDown(agentId);
+                probeTable.markAgentLinksDown(agentId);
+            }
+        }
+    });
+
+    const cells = [];
+    registry._statusIcons = {};
+    registry._stateCells = {};
+    ['QPU-1', 'BSM-1_2', 'QPU-2'].forEach(id => {
+        const lsCell = createEl('td');
+        lsCell.setAttribute('data-id', id);
+        cells.push(lsCell);
+        registry._statusIcons[id] = createEl('span');
+        registry._stateCells[id] = createEl('td');
+    });
+    registry._lastSeenCells = cells;
+
+    // Now bring QPU-1 and BSM-1_2 back up
+    nodes['QPU-1'].lastSeen = 0;
+    nodes['QPU-1'].state = 'IN_SPEC';
+    nodes['BSM-1_2'].lastSeen = 0;
+    nodes['BSM-1_2'].state = 'IN_SPEC';
+    agentTable.updateLastSeenDisplay(nodes);
+
+    assert.equal(graph.getNodes().get('QPU-1').color.background, '#32CD32');
+    assert.equal(graph.getNodes().get('BSM-1_2').color.background, '#32CD32');
+
+    // 1. Live MQTT linkStateUpdate dynamically adds missing quantum and classical edges to TopologyGraph
+    bus.emit('mqtt:link:stateUpdate', {
+        src_cid: 'QPU-1',
+        dst_cid: 'BSM-1_2',
+        state: 'QUANTUM_UP',
+        value: {
+            src_cid: 'QPU-1',
+            dst_cid: 'BSM-1_2',
+            channel_id: '3',
+            is_quantum: true,
+            state: 'QUANTUM_UP',
+            probe_tx_count: 2,
+            last_probe_info: { tof: 0.0085, vlink: 'QPU-1:3->BSM-1_2:3' }
+        }
+    });
+    bus.emit('mqtt:link:stateUpdate', {
+        src_cid: 'BSM-1_2',
+        dst_cid: 'QPU-1',
+        state: 'CONTROL_UP',
+        value: {
+            src_cid: 'BSM-1_2',
+            dst_cid: 'QPU-1',
+            channel_id: '3',
+            is_quantum: false,
+            state: 'CONTROL_UP'
+        }
+    });
+
+    const qEdge = graph.getEdges().get('QPU-1->BSM-1_2:quantum');
+    const cEdge = graph.getEdges().get('BSM-1_2->QPU-1:classical');
+    assert.ok(qEdge, 'Quantum edge QPU-1->BSM-1_2 should be dynamically added');
+    assert.equal(qEdge.color, 'blue');
+    assert.equal(qEdge.width, 3);
+    assert.equal(qEdge.dashes, false);
+    assert.match(qEdge.title, /quantum \(QUANTUM_UP\)/);
+
+    assert.ok(cEdge, 'Classical edge BSM-1_2->QPU-1 should be dynamically added');
+    assert.equal(cEdge.color, 'purple');
+    assert.equal(cEdge.width, 2);
+    assert.equal(cEdge.dashes, false);
+    assert.equal(cEdge.title, 'classical (CONTROL_UP)');
+
+    // 2. Polling /api/link_states via ProbeTable.loadFromServer also adds any remaining recovered links (e.g. QPU-2 <-> BSM-1_2)
+    probeTable.loadFromServer([
+        { src_cid: 'QPU-2', dst_cid: 'BSM-1_2', channel_id: '3', is_quantum: true, state: 'QUANTUM_UP' },
+        { src_cid: 'BSM-1_2', dst_cid: 'QPU-2', channel_id: '4', is_quantum: false, state: 'CONTROL_UP' }
+    ], { isPoll: true });
+
+    const qEdge2 = graph.getEdges().get('QPU-2->BSM-1_2:quantum');
+    const cEdge2 = graph.getEdges().get('BSM-1_2->QPU-2:classical');
+    assert.ok(qEdge2, 'Quantum edge QPU-2->BSM-1_2 should be added on poll');
+    assert.equal(qEdge2.color, 'blue');
+    assert.equal(qEdge2.width, 3);
+    assert.ok(cEdge2, 'Classical edge BSM-1_2->QPU-2 should be added on poll');
+    assert.equal(cEdge2.color, 'purple');
+    assert.equal(cEdge2.width, 2);
+    assert.equal(graph.getEdges().get().length, 4);
+});
+
+
+test('PageNavigator switches dashboard pages, updates active nav/tab states, and refreshes topology view', () => {
+    const { createEl, registry } = setupMockDom({
+        'topology-container': null,
+        'page-topology': null,
+        'page-links': null,
+        'page-experiments': null,
+        'page-debug': null,
+        'debug-panel': null
+    });
+
+    const navTopology = createEl('a');
+    navTopology.setAttribute('data-page-nav', 'topology');
+    const navLinks = createEl('a');
+    navLinks.setAttribute('data-page-nav', 'links');
+    const tabExperiments = createEl('button');
+    tabExperiments.setAttribute('data-page-target', 'experiments');
+    const tabDebug = createEl('button');
+    tabDebug.setAttribute('data-page-target', 'debug');
+
+    const origQuerySelectorAll = globalThis.document.querySelectorAll;
+    globalThis.document.querySelectorAll = (sel) => {
+        if (sel === '[data-page-nav], [data-page-target]') {
+            return [navTopology, navLinks, tabExperiments, tabDebug];
+        }
+        return origQuerySelectorAll(sel);
+    };
+
+    const bus = new EventBus();
+    const graph = new TopologyGraph('topology-container', bus);
+    graph.draw({ nodes: [{ id: 'QPU-1', color: '#32CD32' }], edges: [] });
+    let redrawCount = 0;
+    let fitCount = 0;
+    graph.getNetwork().redraw = () => { redrawCount += 1; };
+    graph.getNetwork().fit = () => { fitCount += 1; };
+
+    const debugPanel = new DebugPanel('debug-panel');
+    debugPanel.addMessage('{"topic":"monitor"}');
+    assert.equal(registry['debug-panel'].value, '{"topic":"monitor"}');
+
+    const nav = new PageNavigator({
+        defaultPage: 'topology',
+        onPageChange: (page) => {
+            if (page === 'topology') graph.refreshView();
+            if (page === 'debug') debugPanel.flush();
+        }
+    });
+
+    // 1. Resolve initial page from hash and query string aliases
+    assert.equal(nav.resolveInitialPage('#links', ''), 'links');
+    assert.equal(nav.resolveInitialPage('#calibrations', ''), 'experiments');
+    assert.equal(nav.resolveInitialPage('', '?page=debug'), 'debug');
+    assert.equal(nav.resolveInitialPage('#unknown-section', ''), 'topology');
+
+    // 2. Switch to Links page: #page-links becomes visible/active, others get d-none
+    nav.switchPage('links');
+    assert.equal(nav.activePage, 'links');
+    assert.equal(registry['page-links'].classList.contains('d-none'), false);
+    assert.equal(registry['page-links'].classList.contains('active'), true);
+    assert.equal(registry['page-topology'].classList.contains('d-none'), true);
+    assert.equal(registry['page-experiments'].classList.contains('d-none'), true);
+    assert.equal(registry['page-debug'].classList.contains('d-none'), true);
+    assert.equal(navLinks.classList.contains('active'), true);
+    assert.equal(navTopology.classList.contains('active'), false);
+
+    // 3. Switch back to Topology page: triggers TopologyGraph.refreshView() (redraw + fit)
+    nav.switchPage('topology');
+    assert.equal(nav.activePage, 'topology');
+    assert.equal(registry['page-topology'].classList.contains('d-none'), false);
+    assert.equal(registry['page-links'].classList.contains('d-none'), true);
+    assert.equal(redrawCount, 1);
+    assert.equal(fitCount, 1);
+
+    // 4. DebugPanel.clear() empties buffered messages and textarea
+    debugPanel.clear();
+    assert.equal(registry['debug-panel'].value, '');
+    assert.equal(debugPanel._messages.length, 0);
+
+    // 5. ProbeTable.getLinkSummary() counts UP (QUANTUM_UP + CONTROL_UP) vs total links from Map
+    const probeTable = new ProbeTable('probe-table-body');
+    probeTable.loadFromServer([
+        { src_cid: 'QPU-1', dst_cid: 'BSM-1_2', channel_id: '3', is_quantum: true, state: 'QUANTUM_UP' },
+        { src_cid: 'BSM-1_2', dst_cid: 'QPU-1', channel_id: '3', is_quantum: false, state: 'CONTROL_UP' },
+        { src_cid: 'QPU-2', dst_cid: 'BSM-1_2', channel_id: '3', is_quantum: true, state: 'DOWN' }
+    ]);
+    assert.deepEqual(probeTable.getLinkSummary(), { up: 2, total: 3 });
+});
+
+test('PolTrackingChart queries stored calibration result from DB on openModal and renders replayed series', async () => {
+    const { registry } = setupMockDom({
+        'pol-chart': null,
+        'polChartModal': null
+    });
+    registry['pol-chart'].getContext = () => ({});
+
+    globalThis.Chart = class {
+        constructor(ctx, cfg) {
+            this.ctx = ctx;
+            this.data = cfg.data;
+            this.options = cfg.options;
+            this.updateCount = 0;
+        }
+        update() {
+            this.updateCount += 1;
+        }
+    };
+    globalThis.bootstrap = {
+        Modal: class {
+            constructor(el) { this.el = el; }
+            show() {}
+        }
+    };
+
+    const sampleSeries = [
+        {
+            ts: 1700000000.0,
+            pol_tracking: {
+                Bob_H1: 0.01, Bob_D2: 0.02, Bob_H2: 0.015,
+                Alice_H1: 0.03, Alice_D2: 0.025, Alice_H2: 0.2306
+            }
+        },
+        {
+            ts: 1700000000.5,
+            pol_tracking: {
+                Bob_H1: 0.005, Bob_D2: 0.008, Bob_H2: 0.006,
+                Alice_H1: 0.009, Alice_D2: 0.007, Alice_H2: 0.0189
+            }
+        }
+    ];
+
+    const queriedCalls = [];
+    const fakeApiClient = {
+        getCalibrations: async (opts = {}) => {
+            queriedCalls.push(opts);
+            return [{
+                id: opts.calId || 'cal-db-latest',
+                status: { code: 0, value: 'OK' },
+                result: {
+                    'bsm1_2': {
+                        agentId: 'bsm1_2',
+                        status: { code: 0, value: 'OK' },
+                        result: {
+                            status: 'done',
+                            samples_replayed: 2,
+                            stabilized: true,
+                            pol_tracking_series: sampleSeries
+                        }
+                    }
+                }
+            }];
+        }
+    };
+
+    const polChart = new PolTrackingChart('pol-chart', 'polChartModal', { apiClient: fakeApiClient });
+    const loaded = await polChart.openModal({ id: 'cal-123' });
+    assert.equal(loaded, true);
+    assert.deepEqual(queriedCalls, [{ calId: 'cal-123' }]);
+
+    const aliceH2 = polChart._chart.data.datasets.find(d => d.label === 'Alice_H2');
+    assert.equal(aliceH2.data.length, 2);
+    assert.deepEqual(aliceH2.data[0], { x: 1700000000.0, y: 0.2306 });
+    assert.deepEqual(aliceH2.data[1], { x: 1700000000.5, y: 0.0189 });
+
+    // Opening without a specific calibration ID queries { last: true } from the DB
+    await polChart.openModal();
+    assert.deepEqual(queriedCalls[1], { last: true });
+});
+
+
+
+
 
 

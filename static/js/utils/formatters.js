@@ -196,8 +196,10 @@ export function stateToColorClass(state) {
  */
 export function stateToIconColor(state) {
     if (state) {
-        return state.value === "IN_SPEC" ? "#32CD32" :
-            (state.value === "OUT_OF_SPEC" ? "#FF0000" : "grey");
+        if (state.value === "IN_SPEC") return "#32CD32";
+        if (state.value === "OUT_OF_SPEC" || state.value === "PARTIAL_OUT_OF_SPEC") {
+            return "orange";
+        }
     }
     return "grey";
 }
