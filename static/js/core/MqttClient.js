@@ -142,7 +142,7 @@ export class MqttClient {
         }
 
         // ── Known request types (experiment updates) ─────────────────────
-        if (this._isKnownRequestType(data.rtype)) {
+        if (this._isKnownRequestType(data.rtype) || topic.startsWith('experiment-')) {
             this._eventBus.emit('mqtt:request:update', { data });
         }
 

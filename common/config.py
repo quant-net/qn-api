@@ -96,7 +96,11 @@ class Config:
             self.path = None
         self.mq_ws_host = config_get("mq", "ws_host", default="127.0.0.1")
         self.mq_ws_port = int(config_get("mq", "ws_port", default=8080))
-        self.request_types = config_get("main", "request_types", default=["spgRequest", "egpRequest", "bsmRequest"])
+        self.request_types = config_get(
+            "main",
+            "request_types",
+            default=["spgRequest", "egpRequest", "bsmRequest", "dqcRequest", "agentExperiment"],
+        )
         try:
             self.schema_path = config_get("schemas", "path")
         except Exception:

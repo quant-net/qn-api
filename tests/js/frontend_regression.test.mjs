@@ -11,7 +11,10 @@ import { DebugPanel } from '../../static/js/components/DebugPanel.js';
 import { PageNavigator } from '../../static/js/components/PageNavigator.js';
 import { CalibrationChart } from '../../static/js/components/charts/CalibrationChart.js';
 import { PolTrackingChart } from '../../static/js/components/charts/PolTrackingChart.js';
-import { stateToIconColor } from '../../static/js/utils/formatters.js';
+import { ExperimentTable } from '../../static/js/components/ExperimentTable.js';
+import { CalibrationTable } from '../../static/js/components/CalibrationTable.js';
+import { ExperimentStore } from '../../static/js/models/ExperimentStore.js';
+import { stateToIconColor, getApiError, phaseToColorClass } from '../../static/js/utils/formatters.js';
 
 /**
  * Minimal in-memory vis.DataSet mock matching the subset used by TopologyGraph, AgentTable, and ProbeTable.
@@ -74,7 +77,12 @@ class MockNetwork {
 function setupMockDom(elementsById = {}) {
     const createEl = (tag = 'div') => ({
         tagName: tag.toUpperCase(),
-        innerHTML: '',
+        _innerHTML: '',
+        get innerHTML() { return this._innerHTML; },
+        set innerHTML(val) {
+            this._innerHTML = val;
+            if (val === '') this.children = [];
+        },
         textContent: '',
         style: {},
         className: '',
@@ -1059,6 +1067,92 @@ test('PolTrackingChart queries stored calibration result from DB on openModal an
     await polChart.openModal();
     assert.deepEqual(queriedCalls[1], { last: true });
 });
+
+test('Experiment and Link Calibration tables display RUNNING while running and transition to OK/FAILED in-place', () => {
+    const { registry, createEl } = setupMockDom({
+        'exp-table-body': null,
+        'calibration-table-body': null
+    });
+
+    const bus = new EventBus();
+    const expStore = new ExperimentStore(bus);
+    expStore.loadFromServer({
+        experiments: [],
+        cal_type_map: { 1: 'Link Stabilization', 2: 'BSM Polarization' },
+        request_types: ['spgRequest', 'egpRequest', 'bsmRequest']
+    });
+
+    const expTable = new ExperimentTable('exp-table-body');
+    const calibrations = {};
+    const calTable = new CalibrationTable('calibration-table-body', { calibrations });
+
+    // 1. Experiment starts in RUNNING state -> ExperimentTable shows RUNNING without danger styling
+    const runningExp = {
+        id: 'exp-run-12345678',
+        type: 'experiment',
+        created_at: 1700000100,
+        parameters: { exp_name: 'Entanglement Generation', path: ['QPU-1', 'BSM-1', 'QPU-2'] },
+        status: { code: 8, value: 'RUNNING' }
+    };
+    assert.equal(getApiError(runningExp), null);
+    expStore.addExperiments([runningExp]);
+    expTable.render(expStore.getExperiments(), true);
+
+    assert.equal(expStore.getExperiments().length, 1);
+    assert.equal(registry['exp-table-body'].children.length, 1);
+    const expRunningRow = registry['exp-table-body'].children[0];
+    assert.equal(expRunningRow.classList.contains('table-danger'), false);
+    assert.match(expRunningRow.innerHTML, /<td class="text-primary fw-bold">RUNNING<\/td>/);
+
+    // 2. Experiment finishes with OK -> ExperimentStore updates in-place (no duplicate row) and status becomes OK
+    const completedExp = {
+        ...runningExp,
+        status: { code: 0, value: 'OK' }
+    };
+    expStore.addExperiments([completedExp]);
+    expTable.render(expStore.getExperiments(), true);
+
+    assert.equal(expStore.getExperiments().length, 1);
+    assert.equal(registry['exp-table-body'].children.length, 1);
+    const expDoneRow = registry['exp-table-body'].children[0];
+    assert.equal(expDoneRow.classList.contains('table-danger'), false);
+    assert.match(expDoneRow.innerHTML, /<td class="">OK<\/td>/);
+
+    // 3. Link calibration starts in RUNNING state -> CalibrationTable shows RUNNING
+    const runningCal = {
+        id: 'cal-run-87654321',
+        type: 'calibration',
+        created_at: 1700000200,
+        parameters: { exp_params: { type: 1, src: 'QPU-1', dst: 'BSM-1', power: 0.1, cal_light: 'H' } },
+        status: { code: 8, value: 'RUNNING' }
+    };
+    calibrations[runningCal.id] = runningCal;
+    calTable.render(calibrations, true, expStore.getCalTypeMap());
+
+    assert.equal(registry['calibration-table-body'].children.length, 1);
+    const calRow = registry['calibration-table-body'].children[0];
+    assert.equal(calRow.id, 'calib-cal-run-87654321');
+    assert.match(calRow.innerHTML, /<td class="status-cell text-primary fw-bold">RUNNING<\/td>/);
+
+    // Attach mock statusCell for updateRow()
+    const statusCell = createEl('td');
+    statusCell.className = 'status-cell text-primary fw-bold';
+    statusCell.textContent = 'RUNNING';
+    calRow.querySelector = (sel) => (sel === '.status-cell' ? statusCell : null);
+    registry['calib-cal-run-87654321'] = calRow;
+
+    // 4. Calibration finishes -> updateRow transitions status cell from RUNNING to OK
+    calTable.updateRow({
+        id: 'cal-run-87654321',
+        status: { code: 0, value: 'OK' }
+    });
+    assert.equal(statusCell.textContent, 'OK');
+    assert.equal(statusCell.classList.contains('text-success'), true);
+    assert.equal(statusCell.classList.contains('fw-bold'), false);
+    assert.equal(phaseToColorClass('RUNNING'), 'text-primary fw-bold');
+    assert.equal(phaseToColorClass('OK'), 'text-success');
+});
+
 
 
 

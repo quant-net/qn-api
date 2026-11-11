@@ -148,10 +148,10 @@ export class CalibrationTable {
             statusCell.textContent = phase;
 
             // Apply the corresponding color class (via utils/formatters.js)
-            statusCell.className = statusCell.className.replace(/\btext-\w+/g, '');
+            statusCell.className = 'status-cell';
             const phaseClass = phaseToColorClass(phase);
             if (phaseClass) {
-                statusCell.classList.add(phaseClass);
+                phaseClass.split(/\s+/).filter(Boolean).forEach(cls => statusCell.classList.add(cls));
             }
         }
 

@@ -524,7 +524,7 @@ export class App {
             this.calibChart.handleExperimentResult(data);
         });
 
-        // Calibration response
+                // Calibration response
         eb.on('mqtt:calibration:response', ({ data }) => {
             const calId = data.calibrations?.[0]?.id;
             if (calId) {
@@ -542,6 +542,7 @@ export class App {
                             this.calSortDescending,
                             this.experimentStore.getCalTypeMap()
                         );
+                        this._updatePageBadges();
                     })
                     .catch(err => {
                         console.error(
@@ -556,6 +557,7 @@ export class App {
                             this.calSortDescending,
                             this.experimentStore.getCalTypeMap()
                         );
+                        this._updatePageBadges();
                     });
             } else {
                 console.warn(
@@ -600,6 +602,7 @@ export class App {
                         this.experimentStore.getExperiments(),
                         this.expSortDescending
                     );
+                    this._updatePageBadges();
                 })
                 .catch(error =>
                     console.error(
