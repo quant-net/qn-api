@@ -142,13 +142,16 @@ class QuantNetClient(object):
                              last: bool = False):
 
         if last:
+            params = {}
+            if calid:
+                params["id"] = calid
+            if src:
+                params["src"] = src
+            if dst:
+                params["dst"] = dst
             payload = {
                 "type": "getLast",
-                "parameters": {
-                    "id": calid if calid else None,
-                    "src": src if src else None,
-                    "dst": dst if dst else None
-                }
+                "parameters": params,
             }
         elif calid:
             payload = {

@@ -40,13 +40,36 @@ export class AgentStore {
      * @param {Array} nodeList — array of raw agent objects from the API
      */
     loadFromServer(nodeList) {
+        const nowSec = Date.now() / 1000;
         nodeList.forEach(n => {
             if (!n.state) n.state = {};
+            const rawState = n.state.value;
+            let state = (
+                rawState === 'IN_SPEC' ||
+                rawState === 'OUT_OF_SPEC' ||
+                rawState === 'PARTIAL_OUT_OF_SPEC'
+            ) ? rawState : 'UNKNOWN';
+
+            let lastSeen = 'never';
+            if (typeof n.last_seen === 'number' && n.last_seen > 0) {
+                lastSeen = Math.max(0, Math.round(nowSec - n.last_seen));
+                if (lastSeen > 20) {
+                    state = 'UNKNOWN';
+                }
+            } else if (n.last_seen === 0) {
+                state = 'UNKNOWN';
+            }
+
+            n.state.value = state;
             this._agents[n.systemSettings.ID] = {
                 value: n,
-                lastSeen: 'never',
-                iconColor: stateToIconColor(n.state),
-                state: n.state.value || 'unknown'
+                lastSeen: lastSeen,
+                _unseenTicks: 0,
+                iconColor: stateToIconColor({ value: state }),
+                state: state,
+                lastState: (state === 'IN_SPEC' || state === 'OUT_OF_SPEC' || state === 'PARTIAL_OUT_OF_SPEC')
+                    ? state
+                    : 'IN_SPEC'
             };
         });
     }
@@ -110,6 +133,7 @@ export class AgentStore {
         const agent = this._agents[id];
         if (!agent) return;
         agent.lastSeen = 0;
+        agent._unseenTicks = 0;
         this.eventBus.emit('agent:heartbeat', { id });
     }
 
@@ -121,10 +145,20 @@ export class AgentStore {
     updateState(id, stateData) {
         const agent = this._agents[id];
         if (!agent) return;
-        agent.iconColor = stateToIconColor(stateData);
-        agent.lastSeen = 0;
-        agent.state = stateData.value;
-        this.eventBus.emit('agent:stateChanged', { id, state: stateData });
+        const rawVal = stateData && stateData.value;
+        const normState = (
+            rawVal === 'IN_SPEC' ||
+            rawVal === 'OUT_OF_SPEC' ||
+            rawVal === 'PARTIAL_OUT_OF_SPEC'
+        ) ? rawVal : 'UNKNOWN';
+        agent.iconColor = stateToIconColor({ value: normState });
+        if (normState !== 'UNKNOWN') {
+            agent.lastSeen = 0;
+            agent._unseenTicks = 0;
+            agent.lastState = normState;
+        }
+        agent.state = normState;
+        this.eventBus.emit('agent:stateChanged', { id, state: { ...stateData, value: normState } });
     }
 
     /**
