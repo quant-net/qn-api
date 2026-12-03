@@ -45,11 +45,14 @@ export class App {
      * @param {string} data.ws_host - MQTT WebSocket host
      * @param {number} data.ws_port - MQTT WebSocket port
      */
-    constructor(data) {
+    constructor(data, role = 'admin') {
         // Expose on window so inline onclick handlers can reach components
         window.app = this;
 
-        console.log('View data:', data);
+        this.role = role;
+        // Extract username from the page context (passed by main.py)
+        this.username = document.body.getAttribute('data-username') || 'unknown';
+        console.log('View data:', data, 'Role:', role, 'Username:', this.username);
 
         // ── Instantiate core services ────────────────────────────────────
         this.eventBus = new EventBus();
@@ -105,7 +108,7 @@ export class App {
             onOpenChart: () => this.polChart.openModal(),
             calibrations: this.calibrations
         });
-        this.topology = new TopologyGraph('topology-container', {
+        this.topology = new TopologyGraph('topology-container', this.eventBus, {
             onDoubleClick: (nodeId) => this.agentModal.openFromTopology(nodeId)
         });
         this.agentTable = new AgentTable('agent-table-body', {
