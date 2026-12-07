@@ -34,7 +34,11 @@ export function showToast(message, type = 'danger') {
  */
 export function getApiError(data) {
     if (!data || !data.status) return null;
-    if (data.status.code === 0) return null;
+    const code = data.status.code;
+    const val  = String(data.status.value || '').toUpperCase();
+    if (code === 0 || code === 7 || code === 8 || val === 'OK' || val === 'QUEUED' || val === 'RUNNING') {
+        return null;
+    }
     const value  = data.status.value || 'ERROR';
     const detail = data.status.reason || data.status.message || data.reason || '';
     return detail ? `${value}: ${detail}` : value;
@@ -165,10 +169,16 @@ export function formatPingResult(msg) {
 export function phaseToColorClass(phase) {
     const map = {
         "Initializing": "text-primary",
+        "RUNNING": "text-primary fw-bold",
+        "Running": "text-primary fw-bold",
+        "QUEUED": "text-info",
+        "Queued": "text-info",
         "Calibrating": "text-warning",
         "Cleanup": "text-info",
         "Done": "text-success",
-        "Failed": "text-danger"
+        "OK": "text-success",
+        "Failed": "text-danger",
+        "FAILED": "text-danger"
     };
     return map[phase] || "";
 }
@@ -196,8 +206,10 @@ export function stateToColorClass(state) {
  */
 export function stateToIconColor(state) {
     if (state) {
-        return state.value === "IN_SPEC" ? "#32CD32" :
-            (state.value === "OUT_OF_SPEC" ? "red" : "grey");
+        if (state.value === "IN_SPEC") return "#32CD32";
+        if (state.value === "OUT_OF_SPEC" || state.value === "PARTIAL_OUT_OF_SPEC") {
+            return "orange";
+        }
     }
     return "grey";
 }

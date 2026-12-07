@@ -108,16 +108,18 @@ export class CalibrationTable {
             // Assign chart icon click
             if (this._onOpenChart) {
                 const openChart = this._onOpenChart;
+                const store = this._calibrations;
                 row.querySelector('.cal-chart-icon').onclick = function () {
-                    openChart();
+                    openChart((store && calib.id && store[calib.id]) ? store[calib.id] : calib);
                 };
             }
 
             // Assign info icon click
             if (this._onOpenModal) {
                 const openModal = this._onOpenModal;
+                const store = this._calibrations;
                 row.querySelector('.cal-info-icon').onclick = function () {
-                    openModal(calib);
+                    openModal((store && calib.id && store[calib.id]) ? store[calib.id] : calib);
                 };
             }
 
@@ -146,10 +148,10 @@ export class CalibrationTable {
             statusCell.textContent = phase;
 
             // Apply the corresponding color class (via utils/formatters.js)
-            statusCell.className = statusCell.className.replace(/\btext-\w+/g, '');
+            statusCell.className = 'status-cell';
             const phaseClass = phaseToColorClass(phase);
             if (phaseClass) {
-                statusCell.classList.add(phaseClass);
+                phaseClass.split(/\s+/).filter(Boolean).forEach(cls => statusCell.classList.add(cls));
             }
         }
 

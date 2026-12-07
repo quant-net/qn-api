@@ -49,8 +49,15 @@ export class ExperimentTable {
 
             // Determine status display
             const statusValue = experiment.status?.value || experiment.phase || 'Unknown';
-            const isFailed = experiment.status?.code !== 0 && experiment.status?.code !== undefined;
-            const statusClass = isFailed ? 'text-danger fw-bold' : '';
+            const statusUpper = String(statusValue).toUpperCase();
+            const isRunning = statusUpper === 'RUNNING' || statusUpper === 'QUEUED' ||
+                experiment.status?.code === 7 || experiment.status?.code === 8;
+            const isFailed = !isRunning &&
+                experiment.status?.code !== 0 &&
+                experiment.status?.code !== undefined;
+            const statusClass = isFailed
+                ? 'text-danger fw-bold'
+                : (isRunning ? 'text-primary fw-bold' : '');
 
             // Create Table Row
             const row = document.createElement('tr');

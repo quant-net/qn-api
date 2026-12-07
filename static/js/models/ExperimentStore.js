@@ -97,12 +97,24 @@ export class ExperimentStore {
     }
 
     /**
-     * Add experiments (e.g. from an MQTT-triggered REST fetch).
-     * @param {Array} newExperiments
+     * Add or update experiments in-place by id (e.g. from an MQTT-triggered REST fetch).
+     * @param {Array|Object} newExperiments
      */
     addExperiments(newExperiments) {
-        this._experiments = this._experiments.concat(newExperiments);
-        this.eventBus.emit('experiment:added', { experiments: newExperiments });
+        const list = Array.isArray(newExperiments) ? newExperiments : (newExperiments ? [newExperiments] : []);
+        list.forEach(exp => {
+            if (!exp || !exp.id) {
+                this._experiments.push(exp);
+                return;
+            }
+            const idx = this._experiments.findIndex(existing => existing && existing.id === exp.id);
+            if (idx >= 0) {
+                this._experiments[idx] = { ...this._experiments[idx], ...exp };
+            } else {
+                this._experiments.push(exp);
+            }
+        });
+        this.eventBus.emit('experiment:added', { experiments: list });
     }
 
     /* ------------------------------------------------------------------ */

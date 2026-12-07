@@ -106,8 +106,16 @@ export class CalibrationFormModal {
             if (egpDestination) egpDestination.appendChild(option);
         });
 
-        if (sourceSelect) sourceSelect.value = 'UCB-BSM';
-        if (destinationSelect) destinationSelect.value = 'LBNL-BSM';
+        const nodeIds = nodes.map(n => n?.systemSettings?.ID).filter(Boolean);
+        const defaultSrc = nodeIds.includes('UCB-BSM')
+            ? 'UCB-BSM'
+            : (nodes.find(n => n?.systemSettings?.type === 'QNode')?.systemSettings?.ID || nodeIds[0] || '');
+        const defaultDst = nodeIds.includes('LBNL-BSM')
+            ? 'LBNL-BSM'
+            : (nodes.find(n => n?.systemSettings?.type === 'BSMNode')?.systemSettings?.ID || nodeIds[1] || nodeIds[0] || '');
+
+        if (sourceSelect && defaultSrc) sourceSelect.value = defaultSrc;
+        if (destinationSelect && defaultDst) destinationSelect.value = defaultDst;
     }
 
     /** @private */
